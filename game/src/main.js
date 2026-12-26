@@ -1,50 +1,108 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
+// Boot and the one loop. Input is read every frame, the world advances in fixed 1/60 s steps,
+// the renderer paints the world and the HUD draws the interface on top.
 //
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
+// URL parameters: ?seed=N fixes the world's random detail.
+// ?shot=start|play|end stages that scene instead of running the loop, paints it twice and sets
+// window.__shotReady for a screenshot.
+import { SPAWN, STEP } from './config.js';
+import { createWorld, EVENT_BEACON, EVENT_ENTER_VEHICLE, EVENT_EXIT_VEHICLE, EVENT_NOTE, EVENT_QUEST_DONE, EVENT_QUEST_START, EVENT_TALK } from './world.js';
+import { ACTION_CONFIRM, ACTION_HELP, ACTION_INTERACT, ACTION_MUTE, ACTION_PAUSE, ACTION_RESTART, createInput } from './input.js';
+import { createRenderer } from './scene.js';
+import { buildTerrainCanvas } from './terrain.js';
+import { createProps } from './props.js';
+import { drawHud, drawPause, drawTitle, drawVictory, regionNameAt } from './hud.js';
+import { createAudio } from './audio.js';
+import { SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE, SCREEN_VICTORY, stageShot } from './shots.js';
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
 const MAX_FRAME = 0.25;
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+const seed = Number.isInteger(seedParam) ? seedParam : 20261227;
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
+const world = createWorld(seed);
+// Debug handle for automated checks in a browser console.
+window.__lumenwild = { world, seed };
+const props = createProps(world);
+world.setObstacleCheck((x, y, r) => props.collides(x, y, r));
+
+let terrainCanvas = null;
+let renderer = null;
+let uiCtx = null;
+let uiCanvas = null;
+
+function setup() {
+  terrainCanvas = buildTerrainCanvas(world.grid);
+  renderer = createRenderer(canvas, terrainCanvas, world, props);
+  renderer.resize();
+  // a small offscreen canvas holding the minimap image of the world
+  world.minimap = buildMinimap(world);
+  window.addEventListener('resize', () => renderer.resize());
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
+function buildMinimap(w) {
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(w.cols);
+  c.height = Math.ceil(w.rows);
+  const ctx = c.getContext('2d');
+  const colors = ['#5f9a48', '#356b36', '#2a6fa8', '#d9c084', '#6f675c', '#b8a23f', '#b0956a', '#bfae8e', '#7a5a3a', '#97a64a'];
+  for (let y = 0; y < w.rows; y += 1) {
+    for (let x = 0; x < w.cols; x += 1) {
+      ctx.fillStyle = colors[w.grid[y * w.cols + x]] ?? '#5f9a48';
+      ctx.fillRect(x, y, 1, 1);
+    }
   }
+  return c;
+}
+
+/** Composite the world canvas and the UI canvas (in CSS pixels) on screen. */
+function drawUi(screen, time, opts) {
+  if (!uiCanvas) {
+    uiCanvas = document.createElement('canvas');
+    uiCanvas.id = 'ui';
+    uiCanvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;';
+    document.body.appendChild(uiCanvas);
+    uiCtx = uiCanvas.getContext('2d');
+  }
+  const dpr = renderer.view.dpr;
+  const cw = Math.floor(window.innerWidth);
+  const ch = Math.floor(window.innerHeight);
+  if (uiCanvas.width !== Math.floor(cw * dpr) || uiCanvas.height !== Math.floor(ch * dpr)) {
+    uiCanvas.width = Math.floor(cw * dpr);
+    uiCanvas.height = Math.floor(ch * dpr);
+  }
+  uiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  uiCtx.clearRect(0, 0, cw, ch);
+  if (screen === SCREEN_TITLE) {
+    drawTitle(uiCtx, cw, ch, time);
+    return;
+  }
+  const state = world.state;
+  drawHud(uiCtx, cw, ch, world, {
+    time,
+    terrainName: world.terrainName(state.player.x, state.player.y),
+    region: regionNameAt(state.player.x, state.player.y),
+    showHelp: opts.showHelp,
+    dialogue: state.lastDialogue,
+    toasts: state.quest.messages,
+  });
+  if (screen === SCREEN_PAUSED) drawPause(uiCtx, cw, ch);
+  if (screen === SCREEN_VICTORY) drawVictory(uiCtx, cw, ch, state, time);
 }
 
 function runShot(name) {
+  setup();
   const scene = stageShot(name, world);
+  renderer.updateCamera(world.state.player.x, world.state.player.y, 100);
+  renderer.updateCamera(world.state.player.x, world.state.player.y, 100);
   let painted = 0;
   function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
+    renderer.draw(world.state.time);
+    drawUi(scene.screen, world.state.time, { showHelp: false });
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -53,72 +111,129 @@ function runShot(name) {
 }
 
 function runGame() {
+  setup();
   const input = createInput(canvas);
+  window.__lumenwild.input = input;
+  window.__lumenwild.getScreen = () => screen;
+  const audio = createAudio();
   let screen = SCREEN_TITLE;
-  let best = readBest();
+  let showHelp = false;
   let accumulator = 0;
   let last = performance.now();
+  let stepPhase = 0;
+  let clickTimer = 0;
 
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
   function announce(message) {
     status.textContent = message;
   }
 
   function startGame() {
-    world.reset();
-    accumulator = 0;
     screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
+    accumulator = 0;
+    audio.start();
+    announce('Lumenwild. Talk to Elder Marrow in Lumenleaf to begin the quest.');
   }
 
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
+  function restart() {
+    window.location.reload();
+  }
+
+  function handleActions(actions) {
+    if (actions & ACTION_MUTE) {
+      const muted = audio.toggleMute();
+      announce(muted ? 'Sound muted.' : 'Sound on.');
     }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
+    if (actions & ACTION_HELP) {
+      showHelp = !showHelp;
     }
-  }
-
-  function step() {
     if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
+      if (actions & ACTION_CONFIRM) startGame();
       return;
     }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
+    if (screen === SCREEN_PLAY) {
+      if (actions & ACTION_PAUSE) {
+        screen = SCREEN_PAUSED;
+        announce('Paused.');
+      } else if (actions & ACTION_INTERACT && world.state.player.vehicleCooldown <= 0) {
+        handleEvents(world.interact());
+      } else if (actions & ACTION_RESTART && world.state.quest.completed) {
+        announce('All beacons are lit! Keep exploring.');
+      }
+    } else if (screen === SCREEN_PAUSED) {
+      if (actions & (ACTION_PAUSE | ACTION_CONFIRM)) {
+        screen = SCREEN_PLAY;
+        announce('Playing.');
+      }
+    } else if (screen === SCREEN_VICTORY) {
+      if (actions & ACTION_INTERACT && world.state.player.vehicleCooldown <= 0) {
+        handleEvents(world.interact());
+      }
+      if (actions & ACTION_RESTART) restart();
+      if (actions & ACTION_PAUSE) {
+        screen = SCREEN_PAUSED;
+        announce('Paused.');
+      }
+    }
+  }
+
+  function handleEvents(events) {
+    if (events & EVENT_QUEST_START) {
+      audio.talk();
+      announce('Quest accepted: The Long Dark.');
+    }
+    if (events & EVENT_TALK) audio.talk();
+    if (events & EVENT_BEACON) {
+      audio.beacon(Boolean(events & EVENT_QUEST_DONE));
+      announce('Beacon lit.');
+    }
+    if (events & EVENT_QUEST_DONE) {
+      screen = SCREEN_VICTORY;
+      announce('All five beacons are lit. Lumenwild awakens!');
+    }
+    if (events & EVENT_ENTER_VEHICLE) audio.enterVehicle(world.state.player.vehicle?.kind === 'boat' ? 'boat' : 'cart');
+    if (events & EVENT_EXIT_VEHICLE) audio.step(false);
+    if (events & EVENT_NOTE) audio.denied();
   }
 
   function frame(now) {
     requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
+    const dt = Math.min((now - last) / 1000, MAX_FRAME);
     last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
+    handleActions(input.takeActions());
+
+    if (screen === SCREEN_PLAY || screen === SCREEN_VICTORY) {
+      accumulator += dt;
+      let steps = 0;
+      while (accumulator >= STEP && steps < 5) {
+        const dir = input.direction();
+        const events = world.step(STEP, { dx: dir.dx, dy: dir.dy, sprint: input.sprinting(), interact: false });
+        handleEvents(events);
+        // footsteps every few steps while moving
+        if (world.state.player.moving) {
+          stepPhase += STEP;
+          const interval = world.state.player.sprinting ? 0.26 : 0.36;
+          if (stepPhase >= interval) {
+            stepPhase = 0;
+            audio.step(world.tileAt(world.state.player.x, world.state.player.y) === 2);
+          }
+        }
         accumulator -= STEP;
+        steps += 1;
       }
+      if (steps >= 5) accumulator = 0;
     } else {
       accumulator = 0;
+      // keep the title screen's world alive (animals, particles)
+      world.step(STEP, { dx: 0, dy: 0, sprint: false, interact: false });
+      clickTimer += dt;
     }
-    renderer.draw(world.state, screen, best);
+
+    const p = world.state.player;
+    renderer.updateCamera(p.x, p.y, dt * 60);
+    renderer.draw(world.state.time);
+    drawUi(screen, world.state.time, { showHelp });
   }
 
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && screen === SCREEN_PLAY) {
       screen = SCREEN_PAUSED;
@@ -126,7 +241,7 @@ function runGame() {
     }
   });
 
-  announce('Block Dodger. Press Space or click to start.');
+  announce('Lumenwild. Press Space or click to begin.');
   requestAnimationFrame(frame);
 }
 

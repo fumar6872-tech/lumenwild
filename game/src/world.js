@@ -1,124 +1,461 @@
-// The game's rules and state, with no drawing and no browser in it: the player's paddle, the
-// pool of falling blocks and coins, spawning, collisions, score, lives and level. step() advances
-// one fixed step and returns what happened as bit flags, so the caller can react without the
-// world knowing about screens or sound. Nothing here allocates after createWorld returns.
-import { BLOCK, COIN, FIELD, LEVEL, LIVES, PLAYER, POOL_SIZE } from './config.js';
+// The simulation of Lumenwild with no drawing and no browser in it: the decoded tile grid,
+// walkability, landmarks, vehicles, NPCs, animals, and the beacon quest chain.
+// step(dt) advances one fixed step and returns the events of that step as bit flags.
+import { ANIMALS, BEACON_IDS, LANDMARKS, NPC_DEFS, PLAYER, SPAWN, T, TERRAIN_INFO, TILE, VEHICLES, WORLD } from './config.js';
+import { MAP } from './mapdata.js';
+import { createRandom } from './random.js';
 
-export const KIND_BLOCK = 0;
-export const KIND_COIN = 1;
+export const EVENT_BEACON = 1;
+export const EVENT_ENTER_VEHICLE = 2;
+export const EVENT_EXIT_VEHICLE = 4;
+export const EVENT_TALK = 8;
+export const EVENT_QUEST_DONE = 16;
+export const EVENT_QUEST_START = 32;
+export const EVENT_NOTE = 64;
+export const EVENT_BLOCKED = 128;
 
-export const EVENT_HIT = 1;
-export const EVENT_COIN = 2;
-export const EVENT_OVER = 4;
+/** Terrain codes the player can walk on. Water is only for the boat; rock never. */
+const WALKABLE = new Set([T.GRASS, T.FOREST, T.SAND, T.FIELD, T.ROAD, T.PLAZA, T.BRIDGE, T.FARM]);
 
-function overlaps(a, b) {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+/** Buildings placed by hand in Lumenleaf and around the landmarks: drawn, collided with, never walked through. */
+export const BUILDINGS = [
+  // Lumenleaf square (plaza x 1640..2100, y 1290..1500)
+  { id: 'townhall', kind: 'townhall', x: 1800, y: 1310, w: 120, h: 92, label: 'Town Hall' },
+  { id: 'house1', kind: 'house', x: 1672, y: 1345, w: 80, h: 68, roof: '#b5533c', label: 'Mosswood Cottage' },
+  { id: 'house2', kind: 'house', x: 1672, y: 1440, w: 80, h: 64, roof: '#3d6e8f', label: 'Kiln House' },
+  { id: 'house3', kind: 'house', x: 2012, y: 1345, w: 80, h: 68, roof: '#8a4f7d', label: 'Baker\'s Rest' },
+  { id: 'house4', kind: 'house', x: 2012, y: 1440, w: 80, h: 64, roof: '#4f7a4a', label: 'Tanner\'s End' },
+  { id: 'market', kind: 'stall', x: 1900, y: 1462, w: 70, h: 40, roof: '#d08b2c', label: 'Square Market' },
+  { id: 'well', kind: 'well', x: 1818, y: 1490, w: 34, h: 34, label: 'Village Well' },
+  // Harbor huts (beach, south-east)
+  { id: 'harbor1', kind: 'house', x: 2900, y: 1830, w: 76, h: 60, roof: '#c26b3a', label: 'Net Loft' },
+  { id: 'harbor2', kind: 'house', x: 3220, y: 1740, w: 76, h: 60, roof: '#7a5a3c', label: 'Tidewatch Hut' },
+  // Fields / farm
+  { id: 'barn', kind: 'barn', x: 1040, y: 470, w: 84, h: 66, roof: '#a3413a', label: 'Windmill Barn' },
+  { id: 'farmhouse', kind: 'house', x: 1290, y: 470, w: 76, h: 62, roof: '#b0793c', label: 'Mill House' },
+  // Forest
+  { id: 'cabin', kind: 'house', x: 430, y: 545, w: 72, h: 58, roof: '#5a6e4a', label: 'Woodcutter\'s Cabin' },
+  // Ridge
+  { id: 'towerbase', kind: 'towerbase', x: 2860, y: 440, w: 96, h: 96, label: 'Skyspire Watch' },
+  // Lighthouse base
+  { id: 'lighthousebase', kind: 'lighthousebase', x: 3060, y: 1800, w: 110, h: 96, label: 'Harbor Lighthouse' },
+  // Shrine base
+  { id: 'shrinebase', kind: 'shrinebase', x: 520, y: 440, w: 100, h: 90, label: 'Emberfall Shrine' },
+  // Windmill base
+  { id: 'windmillbase', kind: 'windmillbase', x: 1180, y: 560, w: 88, h: 88, label: 'Windmill of Tides' },
+];
+
+export function decodeMap() {
+  const grid = new Uint8Array(MAP.cols * MAP.rows);
+  for (let y = 0; y < MAP.rows; y += 1) {
+    let x = 0;
+    for (const run of MAP.data[y].split(',')) {
+      const sep = run.indexOf(':');
+      const code = Number(run.slice(0, sep));
+      const count = Number(run.slice(sep + 1));
+      for (let i = 0; i < count && x < MAP.cols; i += 1) grid[y * MAP.cols + x + i] = code;
+      x += count;
+    }
+  }
+  return grid;
 }
 
-export function createWorld(random) {
-  const player = { x: 0, y: FIELD.groundY - PLAYER.height, width: PLAYER.width, height: PLAYER.height, invulnerable: 0 };
-  const items = [];
-  for (let index = 0; index < POOL_SIZE; index += 1) {
-    items.push({ active: false, kind: KIND_BLOCK, x: 0, y: 0, width: 0, height: 0, speed: 0 });
-  }
-  const state = { player, items, score: 0, lives: LIVES, level: 1, elapsed: 0, blockTimer: 0, coinTimer: 0 };
+export function createWorld(seed) {
+  const random = createRandom(seed);
+  const grid = decodeMap();
+  const cols = MAP.cols;
+  const rows = MAP.rows;
 
-  function reset() {
-    player.x = (FIELD.width - player.width) / 2;
-    player.invulnerable = 0;
-    for (const item of items) item.active = false;
-    state.score = 0;
-    state.lives = LIVES;
-    state.level = 1;
-    state.elapsed = 0;
-    state.blockTimer = BLOCK.interval;
-    state.coinTimer = COIN.interval;
-  }
+  const state = {
+    time: 0,
+    terrainVersion: 0,
+    player: {
+      x: SPAWN.x, y: SPAWN.y, vx: 0, vy: 0, facing: 'down', moving: false, sprinting: false,
+      animTime: 0, speed: 0, vehicle: null, talkTarget: null,
+      vehicleCooldown: 0,
+    },
+    landmarks: LANDMARKS.map((l) => ({ ...l, lit: false })),
+    quest: {
+      started: false, completed: false, litCount: 0, currentIndex: 0,
+      order: BEACON_IDS.slice(), messages: [], lastMessageTime: -99,
+    },
+    vehicles: [
+      { id: 'boat', kind: 'boat', name: VEHICLES.boat.name, x: VEHICLES.boat.x, y: VEHICLES.boat.y, angle: -0.3, occupied: false, bob: 0 },
+      { id: 'cart', kind: 'cart', name: VEHICLES.cart.name, x: VEHICLES.cart.x, y: VEHICLES.cart.y, angle: 0, occupied: false, bob: 0 },
+    ],
+    npcs: NPC_DEFS.map((n) => ({ ...n, homeX: n.x, homeY: n.y, phase: random() * Math.PI * 2, facing: 'down', said: false })),
+    animals: [],
+    particles: [],
+    events: 0,
+    stats: { steps: 0, distance: 0, beaconsLit: 0 },
+  };
 
-  function freeItem() {
-    for (let index = 0; index < items.length; index += 1) if (!items[index].active) return items[index];
-    return null;
-  }
-
-  function spawnBlock() {
-    const item = freeItem();
-    if (item === null) return;
-    item.active = true;
-    item.kind = KIND_BLOCK;
-    item.width = BLOCK.minWidth + random() * (BLOCK.maxWidth - BLOCK.minWidth);
-    item.height = BLOCK.height;
-    item.x = random() * (FIELD.width - item.width);
-    item.y = -item.height;
-    item.speed = BLOCK.speed + BLOCK.speedPerLevel * (state.level - 1) + random() * BLOCK.speedJitter;
-  }
-
-  function spawnCoin() {
-    const item = freeItem();
-    if (item === null) return;
-    item.active = true;
-    item.kind = KIND_COIN;
-    item.width = COIN.size;
-    item.height = COIN.size;
-    item.x = random() * (FIELD.width - item.width);
-    item.y = -item.height;
-    item.speed = COIN.speed + COIN.speedPerLevel * (state.level - 1);
-  }
-
-  function blockInterval() {
-    return Math.max(BLOCK.minInterval, BLOCK.interval * BLOCK.intervalScale ** (state.level - 1));
-  }
-
-  /**
-   * One fixed step. `direction` is -1, 0 or 1 (left, still, right). With `harmless` set (the title
-   * screen's backdrop) things fall but nothing touches the player and nothing scores.
-   */
-  function step(dt, direction, harmless) {
-    let events = 0;
-    state.elapsed += dt;
-    state.level = Math.min(LEVEL.max, 1 + Math.floor(state.elapsed / LEVEL.seconds));
-
-    player.x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * dt));
-    if (player.invulnerable > 0) player.invulnerable = Math.max(0, player.invulnerable - dt);
-
-    state.blockTimer -= dt;
-    if (state.blockTimer <= 0) {
-      spawnBlock();
-      state.blockTimer += blockInterval();
-    }
-    state.coinTimer -= dt;
-    if (state.coinTimer <= 0) {
-      spawnCoin();
-      state.coinTimer += COIN.interval + random() * COIN.intervalJitter;
-    }
-
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      if (!item.active) continue;
-      item.y += item.speed * dt;
-      if (item.y > FIELD.groundY) {
-        item.active = false;
-        if (item.kind === KIND_BLOCK && !harmless) state.score += BLOCK.dodgePoints;
-        continue;
+  // ---- animals -------------------------------------------------------------
+  function spawnAnimals() {
+    const kinds = [];
+    for (const a of ANIMALS) for (let i = 0; i < a.count; i += 1) kinds.push(a.kind);
+    for (const kind of kinds) {
+      // pick a random walkable spot, retry a few times
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        const x = 80 + random() * (WORLD.width - 160);
+        const y = 80 + random() * (WORLD.height - 160);
+        const code = terrainAt(x, y);
+        const ok = kind === 'gull' ? (code === T.SAND || code === T.WATER || code === T.GRASS) : WALKABLE.has(code) && code !== T.PLAZA && code !== T.ROAD;
+        if (!ok) continue;
+        state.animals.push({
+          kind, x, y, angle: random() * Math.PI * 2, speed: kind === 'gull' ? 60 : kind === 'deer' ? 55 : 40,
+          timer: random() * 3, state: 'idle', facing: 1, phase: random() * 10, homeX: x, homeY: y,
+        });
+        break;
       }
-      if (harmless || !overlaps(item, player)) continue;
-      if (item.kind === KIND_COIN) {
-        item.active = false;
-        state.score += COIN.points;
-        events |= EVENT_COIN;
-      } else if (player.invulnerable === 0) {
-        item.active = false;
-        state.lives -= 1;
-        player.invulnerable = PLAYER.invulnerable;
-        events |= EVENT_HIT;
-        if (state.lives === 0) {
-          events |= EVENT_OVER;
-          break;
-        }
+    }
+  }
+
+  // ---- terrain ---------------------------------------------------------------
+  function tileAt(x, y) {
+    const tx = Math.floor(x / TILE);
+    const ty = Math.floor(y / TILE);
+    if (tx < 0 || ty < 0 || tx >= cols || ty >= rows) return T.ROCK;
+    return grid[ty * cols + tx];
+  }
+  function terrainAt(x, y) { return tileAt(x, y); }
+  function terrainName(x, y) { return (TERRAIN_INFO[terrainAt(x, y)] || TERRAIN_INFO[T.GRASS]).name; }
+  function isWalkable(x, y, mode) {
+    const code = tileAt(x, y);
+    if (mode === 'boat') return code === T.WATER;
+    return WALKABLE.has(code);
+  }
+  let obstacleCheck = null;
+  function setObstacleCheck(fn) { obstacleCheck = fn; }
+  function blockedByObstacle(x, y, radius) {
+    return obstacleCheck !== null && obstacleCheck(x, y, radius);
+  }
+  function hitsBuilding(x, y, radius) {
+    if (blockedByObstacle(x, y, radius)) return true;
+    for (const b of BUILDINGS) {
+      const cx = b.x + b.w / 2;
+      const cy = b.y + b.h / 2;
+      const hw = b.w / 2;
+      const hh = b.h / 2;
+      const dx = x - cx;
+      const dy = y - cy;
+      if (Math.abs(dx) < hw + radius && Math.abs(dy) < hh + radius) {
+        // for round-ish bases use a tighter box on the footprint
+        if (b.kind === 'well') return Math.hypot(dx, dy) < 15 + radius;
+        return true;
       }
+    }
+    return false;
+  }
+
+  // ---- movement ------------------------------------------------------------------
+  function moveEntity(entity, dx, dy, radius, mode) {
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 6));
+    const sx = dx / steps;
+    const sy = dy / steps;
+    let moved = 0;
+    for (let i = 0; i < steps; i += 1) {
+      const nx = entity.x + sx;
+      const ny = entity.y + sy;
+      if (mode === 'boat' || isWalkable(nx, entity.y, mode) && !hitsBuilding(nx, entity.y, radius)) {
+        if (mode === 'boat' || !hitsBuilding(nx, entity.y, radius)) { entity.x = nx; moved += Math.abs(sx); }
+      }
+      if (mode === 'boat' || isWalkable(entity.x, ny, mode) && !hitsBuilding(entity.x, ny, radius)) {
+        if (mode === 'boat' || !hitsBuilding(entity.x, ny, radius)) { entity.y = ny; moved += Math.abs(sy); }
+      }
+    }
+    return moved;
+  }
+
+  function canOccupy(x, y, mode, radius) {
+    if (!isWalkable(x, y, mode)) return false;
+    if (mode !== 'boat' && hitsBuilding(x, y, radius)) return false;
+    return true;
+  }
+
+  // ---- quest ----------------------------------------------------------------------
+  function currentTarget() {
+    if (state.quest.completed) return null;
+    const id = state.quest.order[state.quest.currentIndex];
+    return id ? state.landmarks.find((l) => l.id === id) : null;
+  }
+
+  function message(text, kind = 'info') {
+    state.quest.messages.push({ text, kind, time: state.time });
+    if (state.quest.messages.length > 5) state.quest.messages.shift();
+    state.quest.lastMessageTime = state.time;
+  }
+
+  function startQuest() {
+    if (state.quest.started) return 0;
+    state.quest.started = true;
+    message('Quest accepted: The Long Dark - light the 5 beacons of Lumenwild.', 'quest');
+    return EVENT_QUEST_START;
+  }
+
+  function lightBeacon(landmark) {
+    if (!landmark || landmark.lit) return 0;
+    // Beacons must be lit in order; the target is the next one.
+    const target = currentTarget();
+    if (landmark.id !== target?.id) {
+      message(`${landmark.name} waits - light ${target ? target.name : 'the beacons'} first.`, 'info');
+      return EVENT_NOTE;
+    }
+    landmark.lit = true;
+    state.quest.litCount += 1;
+    state.quest.currentIndex += 1;
+    state.stats.beaconsLit += 1;
+    let events = EVENT_BEACON;
+    if (state.quest.litCount >= BEACON_IDS.length) {
+      state.quest.completed = true;
+      events |= EVENT_QUEST_DONE;
+      message('All five beacons burn! Lumenwild is awake again.', 'quest');
+    } else {
+      const next = currentTarget();
+      message(`Beacon lit: ${landmark.name}. (${state.quest.litCount}/5) Next: ${next.name}.`, 'quest');
     }
     return events;
   }
 
-  reset();
-  return { state, reset, step };
+  /** Interact with the nearest thing: beacon, vehicle, NPC. */
+  function interact() {
+    const p = state.player;
+    let events = 0;
+    // vehicle first if very close
+    if (p.vehicle) {
+      const v = p.vehicle;
+      // can exit only where there is walkable ground
+      if (canOccupy(p.x, p.y, 'foot', PLAYER.radius) || findExitSpot(v)) {
+        const spot = findExitSpot(v);
+        if (spot) {
+          p.x = spot.x; p.y = spot.y;
+          p.vehicle = null;
+          v.occupied = false;
+          p.vehicleCooldown = 0.4;
+          events |= EVENT_EXIT_VEHICLE;
+          message(`Left ${v.name}.`, 'info');
+        } else {
+          message('No dry ground to step onto here.', 'info');
+          events |= EVENT_NOTE;
+        }
+      }
+      return events;
+    }
+    // nearest vehicle within reach
+    let bestVehicle = null;
+    let bestDist = PLAYER.interactRadius + 14;
+    for (const v of state.vehicles) {
+      const d = Math.hypot(v.x - p.x, v.y - p.y);
+      if (d < bestDist) { bestDist = d; bestVehicle = v; }
+    }
+    // nearest landmark within reach
+    let bestLandmark = null;
+    let bestLandmarkDist = 130;
+    for (const l of state.landmarks) {
+      if (!l.beacon) continue;
+      const d = Math.hypot(l.x - p.x, l.y - p.y);
+      if (d < bestLandmarkDist) { bestLandmarkDist = d; bestLandmark = l; }
+    }
+    // nearest NPC
+    let bestNpc = null;
+    let bestNpcDist = PLAYER.interactRadius + 10;
+    for (const n of state.npcs) {
+      const d = Math.hypot(n.x - p.x, n.y - p.y);
+      if (d < bestNpcDist) { bestNpcDist = d; bestNpc = n; }
+    }
+    // Priority: landmark beacon (if within 130) > NPC > vehicle
+    if (bestLandmark && !bestLandmark.lit) {
+      return lightBeacon(bestLandmark);
+    }
+    if (bestNpc) {
+      p.talkTarget = bestNpc;
+      bestNpc.said = true;
+      state.lastDialogue = { speaker: bestNpc.name, role: bestNpc.role, text: bestNpc.line, time: state.time };
+      events |= EVENT_TALK;
+      if (bestNpc.id === 'elder') events |= startQuest();
+      if (bestNpc.id === 'fisher') message('The skiff "Marigold" floats at the pier north of the square.', 'info');
+      if (bestNpc.id === 'smith') message('The cart "Old Bellow" is parked on the road east of the square.', 'info');
+      return events;
+    }
+    if (bestVehicle) {
+      const needsWater = bestVehicle.kind === 'boat';
+      const hereIsWater = tileAt(p.x, p.y) === T.WATER;
+      if (needsWater && !hereIsWater) {
+        // allow boarding from adjacent water
+        p.vehicle = bestVehicle;
+        bestVehicle.occupied = true;
+        p.x = bestVehicle.x; p.y = bestVehicle.y;
+        p.vehicleCooldown = 0.3;
+        events |= EVENT_ENTER_VEHICLE;
+        message(`Boarded ${bestVehicle.name}. Steer with WASD, press E to step off.`, 'quest');
+        return events;
+      }
+      p.vehicle = bestVehicle;
+      bestVehicle.occupied = true;
+      p.x = bestVehicle.x; p.y = bestVehicle.y;
+      p.vehicleCooldown = 0.3;
+      events |= EVENT_ENTER_VEHICLE;
+      message(`Boarded ${bestVehicle.name}. Steer with WASD, press E to step off.`, 'quest');
+      return events;
+    }
+    return events;
+  }
+
+  /** A walkable tile next to a vehicle (for stepping off the boat or cart). */
+  function findExitSpot(v) {
+    const mode = v.kind === 'boat' ? 'foot' : 'foot';
+    for (let r = 40; r <= 120; r += 12) {
+      for (let a = 0; a < 8; a += 1) {
+        const ang = (a / 8) * Math.PI * 2;
+        const x = v.x + Math.cos(ang) * r;
+        const y = v.y + Math.sin(ang) * r;
+        if (canOccupy(x, y, mode, PLAYER.radius)) return { x, y };
+      }
+    }
+    return null;
+  }
+
+  function step(dt, input) {
+    // input: { dx, dy, sprint, interact, primary }
+    state.time += dt;
+    state.stats.steps += 1;
+    let events = 0;
+    const p = state.player;
+    if (p.vehicleCooldown > 0) p.vehicleCooldown = Math.max(0, p.vehicleCooldown - dt);
+
+    if (input?.interact && p.vehicleCooldown <= 0) {
+      events |= interact();
+    }
+
+    // movement
+    let dx = input?.dx ?? 0;
+    let dy = input?.dy ?? 0;
+    const len = Math.hypot(dx, dy);
+    if (len > 0) { dx /= len; dy /= len; }
+
+    if (p.vehicle) {
+      const v = p.vehicle;
+      const speed = PLAYER.boatSpeed;
+      const prevX = v.x, prevY = v.y;
+      v.x = Math.max(20, Math.min(WORLD.width - 20, v.x + dx * speed * dt));
+      v.y = Math.max(20, Math.min(WORLD.height - 20, v.y + dy * speed * dt));
+      p.x = v.x; p.y = v.y;
+      if (len > 0) {
+        v.angle = Math.atan2(dy, dx);
+        v.bob += dt * 3;
+      }
+      p.moving = len > 0;
+      p.speed = len > 0 ? speed : 0;
+      p.animTime += dt;
+      state.stats.distance += Math.hypot(v.x - prevX, v.y - prevY);
+      if (len > 0) {
+        if (Math.abs(dx) > Math.abs(dy)) p.facing = dx > 0 ? ('right') : ('left');
+        else p.facing = dy > 0 ? 'down' : 'up';
+      }
+    } else {
+      const sprinting = Boolean(input?.sprint) && len > 0;
+      const speed = sprinting ? PLAYER.sprint : PLAYER.speed;
+      const prevX = p.x, prevY = p.y;
+      if (len > 0) {
+        const moved = moveEntity(p, dx * speed * dt, dy * speed * dt, PLAYER.radius, 'foot');
+        state.stats.distance += moved;
+        if (Math.abs(dx) > Math.abs(dy)) p.facing = dx > 0 ? 'right' : 'left';
+        else if (Math.abs(dy) > 0) p.facing = dy > 0 ? 'down' : 'up';
+        p.moving = true;
+        p.animTime += dt * (sprinting ? 1.5 : 1);
+        p.speed = speed;
+        p.sprinting = sprinting;
+      } else {
+        p.moving = false;
+        p.speed = 0;
+        p.animTime = 0;
+      }
+      if (Math.hypot(p.x - prevX, p.y - prevY) < 0.01 && len > 0) p.moving = false;
+    }
+
+    // NPCs idle bob/facing toward player when near
+    for (const n of state.npcs) {
+      const d = Math.hypot(n.x - p.x, n.y - p.y);
+      n.near = d < 160;
+      if (d < 160) {
+        if (Math.abs(p.x - n.x) > Math.abs(p.y - n.y)) n.facing = p.x > n.x ? 'right' : 'left';
+        else n.facing = p.y > n.y ? 'down' : 'up';
+      } else n.facing = 'down';
+    }
+
+    // Animals wander
+    for (const a of state.animals) {
+      a.phase += dt;
+      const d = Math.hypot(a.x - p.x, a.y - p.y);
+      if (d < 90 && a.kind !== 'gull') {
+        // shy: turn away
+        a.angle = Math.atan2(a.y - p.y, a.x - p.x);
+        a.speed = a.kind === 'deer' ? 110 : 85;
+      } else if (a.timer <= 0) {
+        a.timer = 1.5 + random() * 3.5;
+        a.angle += (random() - 0.5) * 2.4;
+        a.speed = random() < 0.25 ? 0 : (a.kind === 'gull' ? 55 : a.kind === 'deer' ? 50 : 38);
+      } else {
+        a.timer -= dt;
+        if (a.speed > 50) a.speed = Math.max(a.speed - dt * 60, 45);
+      }
+      if (a.speed > 0) {
+        const nx = a.x + Math.cos(a.angle) * a.speed * dt;
+        const ny = a.y + Math.sin(a.angle) * a.speed * dt;
+        const code = tileAt(nx, ny);
+        const ok = a.kind === 'gull' ? (code === T.SAND || code === T.WATER || code === T.GRASS) :
+          WALKABLE.has(code) && code !== T.PLAZA && !hitsBuilding(nx, ny, 10);
+        if (Math.hypot(nx - a.homeX, ny - a.homeY) > 320 || !ok) {
+          a.angle += Math.PI * 0.7;
+        } else {
+          a.x = nx; a.y = ny;
+        }
+        a.facing = Math.cos(a.angle) >= 0 ? 1 : -1;
+      }
+    }
+
+    // Ambient particles (fireflies, pollen, embers) seeded deterministically
+    updateParticles(dt);
+
+    state.events = events;
+    return events;
+  }
+
+  // ---- particles --------------------------------------------------------------
+  function updateParticles(dt) {
+    // keep a fixed pool of ambient motes; re-seed ones far from the camera
+    const p = state.player;
+    if (state.particles.length === 0) {
+      for (let i = 0; i < 70; i += 1) {
+        state.particles.push({
+          x: random() * WORLD.width, y: random() * WORLD.height,
+          vx: (random() - 0.5) * 12, vy: -8 - random() * 14,
+          life: random() * 6, max: 4 + random() * 5, kind: random() < 0.35 ? 'firefly' : 'pollen', size: 1 + random() * 2,
+          phase: random() * 6.28,
+        });
+      }
+    }
+    for (const q of state.particles) {
+      q.life += dt;
+      q.phase += dt * 2;
+      q.x += (q.vx + Math.sin(q.phase) * 8) * dt;
+      q.y += q.vy * dt;
+      if (q.life > q.max || Math.hypot(q.x - p.x, q.y - p.y) > 1400) {
+        // respawn around the player, deterministic through the seeded random
+        q.x = p.x + (random() - 0.5) * 1300;
+        q.y = p.y + (random() - 0.5) * 900;
+        q.life = 0;
+        q.max = 4 + random() * 5;
+        q.kind = random() < 0.35 ? 'firefly' : 'pollen';
+      }
+    }
+  }
+
+  spawnAnimals();
+
+  return {
+    state, grid, cols, rows, random,
+    tileAt, terrainAt, terrainName, isWalkable, hitsBuilding, canOccupy, setObstacleCheck,
+    step, interact, lightBeacon, startQuest, currentTarget, message, moveEntity, findExitSpot,
+  };
 }
