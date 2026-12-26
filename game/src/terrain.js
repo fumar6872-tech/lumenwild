@@ -1,6 +1,11 @@
 // Terrain drawing: turns the tile grid into one seamless painted canvas for the whole world,
 // with grass, forest floor, sand, rock, fields, roads, plaza cobbles, the wooden bridge and
-// animated-looking water. Built once; drawn as a single blit each frame with a warm filter.
+// water. Built once; drawn as a single blit each frame.
+//
+// No tile outline is ever drawn. Ground detail is painted on a half-resolution canvas, seams
+// between land types are softened with blobs, and the shoreline is smoothed: a distance field
+// (multi-source BFS) gives every water pixel its depth, so the lake fades from pale shallows to
+// deep blue, the bank gets a soft sand rim, and a curved foam line sits on the bank itself.
 import { T, TERRAIN_INFO, TILE, WORLD } from './config.js';
 import { MAP } from './mapdata.js';
 import { createRandom } from './random.js';
@@ -15,40 +20,36 @@ export function buildTerrainCanvas(grid) {
   const cols = MAP.cols;
   const rows = MAP.rows;
 
-  // 1. Base fills per tile (slightly varied per-tile shade for a hand-painted feel)
+  // 1. Base fills per tile, painted on a half-resolution detail canvas (4x fewer path fills)
+  const detail = document.createElement('canvas');
+  detail.width = Math.ceil(WORLD.width / 2);
+  detail.height = Math.ceil(WORLD.height / 2);
+  const dctx = detail.getContext('2d');
+  dctx.scale(0.5, 0.5);
   for (let ty = 0; ty < rows; ty += 1) {
     for (let tx = 0; tx < cols; tx += 1) {
       const code = grid[ty * cols + tx];
       const x = tx * TILE;
       const y = ty * TILE;
-      const base = TERRAIN_INFO[code]?.color ?? '#6aa84f';
-      ctx.fillStyle = base;
-      ctx.fillRect(x, y, TILE, TILE);
-      drawTileDetail(ctx, code, x, y, random, tx, ty);
+      dctx.fillStyle = TERRAIN_INFO[code]?.color ?? '#6aa84f';
+      dctx.fillRect(x, y, TILE, TILE);
+      drawTileDetail(dctx, code, x, y, random);
     }
   }
+  // 2. Organic blotches and grass tufts soften every tile seam
+  drawOrganicDetails(dctx, grid, random);
+  ctx.drawImage(detail, 0, 0, WORLD.width, WORLD.height);
 
-  // 2. Soften tile seams with organic blotches and grass tufts
-  drawOrganicDetails(ctx, grid, random);
+  // 3. Soft blend between neighbouring land colours so no straight seam shows
+  drawSeams(ctx, grid, cols, rows, random);
 
-  // 3. Edges: shoreline, road wear, field furrows
-  drawEdges(ctx, grid, cols, rows);
+  // 4. Shoreline: depth gradient, sand bank, foam line
+  drawShoreline(ctx, grid, cols, rows, random);
 
   return canvas;
 }
 
-function hexToRgb(hex) {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-function shade(hex, amount) {
-  const [r, g, b] = hexToRgb(hex);
-  const f = (v) => Math.max(0, Math.min(255, Math.round(v + amount)));
-  return `rgb(${f(r)},${f(g)},${f(b)})`;
-}
-
-function drawTileDetail(ctx, code, x, y, random, tx, ty) {
-  const center = TILE / 2;
+function drawTileDetail(ctx, code, x, y, random) {
   switch (code) {
     case T.GRASS: {
       // a couple of blade marks
@@ -157,8 +158,6 @@ function drawTileDetail(ctx, code, x, y, random, tx, ty) {
       for (let i = 0; i < 2; i += 1) ctx.fillRect(x, y + 6 + i * 18, TILE, 6);
       break;
     }
-    default:
-      break;
   }
 }
 
@@ -218,42 +217,151 @@ function drawOrganicDetails(ctx, grid, random) {
   }
 }
 
-function drawEdges(ctx, grid, cols, rows) {
-  // Shoreline foam where water meets land (drawn over water), and darker rock bases
+/**
+ * Blend every land-to-land terrain boundary with irregular blobs straddling the seam. Water
+ * boundaries are handled by the shoreline pass below, which paints its own soft bank.
+ */
+function drawSeams(ctx, grid, cols, rows, random) {
+  const edges = [];
   for (let ty = 0; ty < rows; ty += 1) {
     for (let tx = 0; tx < cols; tx += 1) {
-      const code = grid[ty * cols + tx];
-      const x = tx * TILE;
-      const y = ty * TILE;
-      if (code === T.WATER) {
-        let shore = false;
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nx = tx + dx;
-          const ny = ty + dy;
-          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
-          const c = grid[ny * cols + nx];
-          if (c !== T.WATER && c !== T.BRIDGE) shore = true;
-        }
-        if (shore) {
-          ctx.strokeStyle = 'rgba(230,250,255,0.55)';
-          ctx.lineWidth = 3;
-          ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
-          ctx.fillStyle = 'rgba(200,240,255,0.18)';
-          ctx.fillRect(x, y, TILE, TILE);
-        }
-      } else if (code === T.ROCK) {
-        let edge = false;
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nx = tx + dx;
-          const ny = ty + dy;
-          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
-          if (grid[ny * cols + nx] !== T.ROCK) edge = true;
-        }
-        if (edge) {
-          ctx.fillStyle = 'rgba(40,36,34,0.35)';
-          ctx.fillRect(x, y, TILE, TILE);
-        }
+      const a = grid[ty * cols + tx];
+      if (a === T.WATER) continue;
+      // only the east and south edge of each tile, so each boundary is seen once
+      if (tx + 1 < cols) {
+        const b = grid[ty * cols + tx + 1];
+        if (b !== a && b !== T.WATER) edges.push({ x: (tx + 1) * TILE, y0: ty * TILE, horizontal: false, ca: a, cb: b });
       }
+      if (ty + 1 < rows) {
+        const b = grid[(ty + 1) * cols + tx];
+        if (b !== a && b !== T.WATER) edges.push({ x: tx * TILE, y0: (ty + 1) * TILE, horizontal: true, ca: a, cb: b });
+      }
+    }
+  }
+  ctx.globalAlpha = 0.45;
+  for (const e of edges) {
+    for (let i = 0; i < 5; i += 1) {
+      const t = (i + random() * 0.8) / 5;
+      const px = e.horizontal ? e.x + t * TILE : e.x;
+      const py = e.horizontal ? e.y0 : e.y0 + t * TILE;
+      ctx.fillStyle = TERRAIN_INFO[i % 2 === 0 ? e.ca : e.cb]?.color ?? '#6aa84f';
+      ctx.beginPath();
+      ctx.ellipse(px + (random() - 0.5) * 10, py + (random() - 0.5) * 10, 10 + random() * 9, 7 + random() * 6, random() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+/**
+ * The shoreline. A multi-source BFS from every land pixel (10 px steps) gives each water pixel
+ * its distance from the bank. Water is painted by depth band as soft overlapping blobs so the
+ * edge curves rather than corners; land gets a sandy rim; a bright foam line follows the
+ * zero-distance contour with a broken second ring just outside it.
+ */
+function drawShoreline(ctx, grid, cols, rows, random) {
+  const RES = 10;
+  const fw = Math.ceil(WORLD.width / RES);
+  const fh = Math.ceil(WORLD.height / RES);
+  const dist = new Uint16Array(fw * fh).fill(9999);
+  const queue = new Int32Array(fw * fh);
+  const codeAt = (fx, fy) => {
+    const tx = Math.min(cols - 1, Math.max(0, Math.floor((fx * RES) / TILE)));
+    const ty = Math.min(rows - 1, Math.max(0, Math.floor((fy * RES) / TILE)));
+    return grid[ty * cols + tx];
+  };
+  let head = 0;
+  let tail = 0;
+  for (let fy = 0; fy < fh; fy += 1) {
+    for (let fx = 0; fx < fw; fx += 1) {
+      if (codeAt(fx, fy) !== T.WATER) {
+        dist[fy * fw + fx] = 0;
+        queue[tail++] = fy * fw + fx;
+      }
+    }
+  }
+  while (head < tail) {
+    const idx = queue[head++];
+    const x = idx % fw;
+    const y = (idx / fw) | 0;
+    const d = dist[idx];
+    if (d > 80) continue;
+    if (x > 0 && dist[idx - 1] > d + 1) { dist[idx - 1] = d + 1; queue[tail++] = idx - 1; }
+    if (x < fw - 1 && dist[idx + 1] > d + 1) { dist[idx + 1] = d + 1; queue[tail++] = idx + 1; }
+    if (y > 0 && dist[idx - fw] > d + 1) { dist[idx - fw] = d + 1; queue[tail++] = idx - fw; }
+    if (y < fh - 1 && dist[idx + fw] > d + 1) { dist[idx + fw] = d + 1; queue[tail++] = idx + fw; }
+  }
+
+  // water depth bands (pale shallows -> deep lake)
+  const bands = [
+    { max: 2, color: 'rgba(150, 222, 236, 0.55)' },
+    { max: 4, color: 'rgba(98, 192, 224, 0.34)' },
+    { max: 7, color: 'rgba(56, 152, 202, 0.22)' },
+    { max: 12, color: 'rgba(26, 100, 160, 0.16)' },
+    { max: 24, color: 'rgba(14, 62, 122, 0.18)' },
+  ];
+  for (const band of bands) {
+    ctx.fillStyle = band.color;
+    for (let fy = 0; fy < fh; fy += 1) {
+      for (let fx = 0; fx < fw; fx += 1) {
+        const d = dist[fy * fw + fx];
+        if (d === 0 || d > band.max) continue;
+        ctx.beginPath();
+        ctx.arc(fx * RES + RES / 2 + (random() - 0.5) * 4, fy * RES + RES / 2 + (random() - 0.5) * 4, RES * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // land side: a sandy rim fading into the grass, skipped on rock and built ground
+  const rim = [
+    { max: 2, color: 'rgba(226, 201, 140, 0.50)' },
+    { max: 5, color: 'rgba(214, 190, 130, 0.30)' },
+    { max: 9, color: 'rgba(202, 180, 122, 0.15)' },
+  ];
+  for (const band of rim) {
+    ctx.fillStyle = band.color;
+    for (let fy = 0; fy < fh; fy += 1) {
+      for (let fx = 0; fx < fw; fx += 1) {
+        const d = dist[fy * fw + fx];
+        if (d === 0 || d > band.max) continue;
+        const code = codeAt(fx, fy);
+        if (code === T.ROCK || code === T.BRIDGE || code === T.PLAZA || code === T.ROAD) continue;
+        ctx.beginPath();
+        ctx.arc(fx * RES + RES / 2, fy * RES + RES / 2, RES * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // foam: a soft halo and a bright line on the water side of the bank
+  ctx.fillStyle = 'rgba(236, 250, 255, 0.20)';
+  for (let fy = 0; fy < fh; fy += 1) {
+    for (let fx = 0; fx < fw; fx += 1) {
+      if (dist[fy * fw + fx] !== 1) continue;
+      ctx.beginPath();
+      ctx.arc(fx * RES + RES / 2, fy * RES + RES / 2, RES * 0.95, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+  for (let fy = 0; fy < fh; fy += 1) {
+    for (let fx = 0; fx < fw; fx += 1) {
+      if (dist[fy * fw + fx] !== 1) continue;
+      ctx.beginPath();
+      ctx.arc(fx * RES + RES / 2, fy * RES + RES / 2, RES * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // a second, broken ring one step out, so the edge reads as lapping water
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+  for (let fy = 0; fy < fh; fy += 1) {
+    for (let fx = 0; fx < fw; fx += 1) {
+      if (dist[fy * fw + fx] !== 2) continue;
+      if (random() < 0.45) continue;
+      ctx.beginPath();
+      ctx.arc(fx * RES + RES / 2, fy * RES + RES / 2, RES * 0.4, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 }
