@@ -468,3 +468,109 @@ export function drawVictory(ctx, w, h, state, time) {
   ctx.fillText('WASD / Arrows move · Shift sprint · E interact · H help', w / 2, py + 188);
   ctx.textAlign = 'left';
 }
+
+/** The three opening story cards: the Long Dark, the five dead beacons, and the keeper's task. */
+export const INTRO_CARDS = [
+  {
+    title: 'The Long Dark',
+    body: 'Five hundred years ago the five beacons of Lumenwild burned together, and the wilds glowed from the shrine to the sea. Then the lamps went out, one by one, and the long dark fell over the valleys, the lake and the ridge.',
+  },
+  {
+    title: 'The Five Beacons',
+    body: 'Emberfall Shrine. The Windmill of Tides. Sunmere Bridge. The Harbor Lighthouse. Skyspire Watch. Each keeper left a memory in their lamp - and each lamp waits for someone to light it again.',
+  },
+  {
+    title: 'The Keeper\'s Apprentice',
+    body: 'You are the last apprentice of the lantern-keeper. Light the beacons in their old order, walk or ride or sail where the roads do not go, and wake Lumenwild before the dark takes the village too.',
+  },
+];
+
+/** One intro card. `index` is 0..2; drawn over the dark title world. */
+export function drawIntroCard(ctx, w, h, index, time) {
+  const card = INTRO_CARDS[Math.min(INTRO_CARDS.length - 1, index)];
+  const fade = Math.min(1, time * 2);
+  ctx.fillStyle = `rgba(8, 10, 20, ${0.86 * fade})`;
+  ctx.fillRect(0, 0, w, h);
+  const pw = Math.min(720, w - 60);
+  const px = w / 2 - pw / 2;
+  const py = h / 2 - 150;
+  panel(ctx, px, py, pw, 300, 0.94);
+  // a lantern glyph
+  const cx = w / 2;
+  const gy = py + 70;
+  const glow = ctx.createRadialGradient(cx, gy, 4, cx, gy, 60);
+  glow.addColorStop(0, 'rgba(255, 206, 110, 0.35)');
+  glow.addColorStop(1, 'rgba(255, 206, 110, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, gy, 60, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.roundRect(cx - 14, gy - 16, 28, 36, 6);
+  ctx.fill();
+  ctx.fillStyle = '#ff8a3d';
+  ctx.beginPath();
+  ctx.ellipse(cx, gy + 2, 6, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = PALETTE.gold;
+  ctx.font = `800 26px ${FONT}`;
+  ctx.fillText(card.title, cx, py + 146);
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = `500 15px ${FONT}`;
+  ctx.textAlign = 'left';
+  wrapText(ctx, card.body, px + 48, py + 182, pw - 96, 23, 5);
+  // progress dots + skip
+  ctx.textAlign = 'center';
+  for (let i = 0; i < INTRO_CARDS.length; i += 1) {
+    ctx.fillStyle = i === index ? PALETTE.gold : 'rgba(255,255,255,0.25)';
+    ctx.beginPath();
+    ctx.arc(cx - 20 + i * 20, py + 268, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const pulse = 0.6 + Math.sin(time * 3.2) * 0.4;
+  ctx.fillStyle = `rgba(255, 246, 224, ${pulse})`;
+  ctx.font = `700 14px ${FONT}`;
+  ctx.fillText(index < INTRO_CARDS.length - 1 ? 'Press Space / click to continue' : 'Press Space / click to begin the quest', cx, py + 296);
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = `500 11px ${FONT}`;
+  ctx.fillText('Space skips the story · the quest starts at Elder Marrow in Lumenleaf', cx, py + 318);
+  ctx.textAlign = 'left';
+}
+
+/**
+ * Quest journal drawn inside the pause menu: what has happened so far (one line per beacon),
+ * where to go next, and the region lore each beacon unlocked.
+ */
+export function drawJournal(ctx, x, y, w, h, world) {
+  const state = world.state;
+  ctx.save();
+  panel(ctx, x, y, w, h, 0.94);
+  ctx.fillStyle = PALETTE.gold;
+  ctx.font = `800 18px ${FONT}`;
+  ctx.fillText('QUEST JOURNAL', x + 20, y + 30);
+  ctx.fillStyle = PALETTE.text;
+  ctx.font = `600 14px ${FONT}`;
+  const target = world.currentTarget();
+  ctx.fillText(
+    state.quest.completed ? 'The Long Dark is ended. Keep exploring.' :
+    !state.quest.started ? 'Speak to Elder Marrow in Lumenleaf Square.' :
+    `Next: light ${target ? target.name : 'the beacons'}.`,
+    x + 20, y + 54);
+  let ly = y + 82;
+  ctx.font = `500 13px ${FONT}`;
+  const beats = state.storyBeats ?? [];
+  ctx.fillStyle = PALETTE.dim;
+  ctx.fillText(beats.length ? 'Story so far' : 'No beacons lit yet. The wild sleeps.', x + 20, ly);
+  ly += 20;
+  for (const b of beats) {
+    ctx.fillStyle = PALETTE.text;
+    wrapText(ctx, `· ${b}`, x + 24, ly, w - 48, 18, 3);
+    ly += 18 * (Math.ceil(ctx.measureText(`· ${b}`).width / (w - 48)) || 1) + 4;
+  }
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = `500 11px ${FONT}`;
+  ctx.fillText('R or Esc to resume · H for controls', x + 20, y + h - 14);
+  ctx.restore();
+}

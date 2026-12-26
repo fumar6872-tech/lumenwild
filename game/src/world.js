@@ -294,6 +294,24 @@ export function createWorld(seed) {
     return EVENT_QUEST_START;
   }
 
+  /** Victory: villagers gather at the lit shrine and the sky turns to dawn. */
+  function dawnGathering() {
+    const shrine = state.landmarks.find((l) => l.id === 'shrine');
+    if (!shrine) return;
+    const spots = [[-80, 60], [-30, 90], [40, 84], [86, 50], [10, 120]];
+    spots.forEach(([dx, dy], i) => {
+      const x = shrine.x + dx;
+      const y = shrine.y + dy;
+      if (!isWalkable(x, y, 'foot')) return;
+      state.npcs.push({
+        id: `dawn${i}`, name: ['Mira', 'Joss', 'Pell', 'Anwyl', 'Rook'][i], role: 'Villager',
+        x, y, homeX: x, homeY: y, phase: i * 1.7, facing: 'up', said: true, color: ['#c0392b', '#2e86c1', '#7f6a3a', '#16a085', '#8e44ad'][i],
+        route: null, routeIndex: 0, linger: 999, walkPhase: 0, walking: false, dawn: true,
+      });
+    });
+    state.dawn = true;
+  }
+
   function lightBeacon(landmark) {
     if (!landmark || landmark.lit) return 0;
     // Beacons must be lit in order; the target is the next one.
@@ -320,6 +338,7 @@ export function createWorld(seed) {
       state.quest.completed = true;
       events |= EVENT_QUEST_DONE;
       message('All five beacons burn! Lumenwild is awake again.', 'quest');
+      dawnGathering();
     } else {
       const next = currentTarget();
       message(`Beacon lit: ${landmark.name}. (${state.quest.litCount}/5) Next: ${next.name}.`, 'quest');

@@ -10,7 +10,7 @@ import { ACTION_CONFIRM, ACTION_HELP, ACTION_INTERACT, ACTION_MUTE, ACTION_PAUSE
 import { createRenderer } from './scene.js';
 import { buildTerrainCanvas } from './terrain.js';
 import { createProps } from './props.js';
-import { drawHud, drawPause, drawTitle, drawVictory, regionNameAt } from './hud.js';
+import { drawHud, drawIntroCard, drawJournal, drawPause, drawTitle, drawVictory, regionNameAt } from './hud.js';
 import { createAudio } from './audio.js';
 import { SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE, SCREEN_VICTORY, stageShot } from './shots.js';
 
@@ -116,6 +116,10 @@ function drawUi(screen, time, opts) {
     drawTitle(uiCtx, cw, ch, time);
     return;
   }
+  if (opts.intro !== null && opts.intro !== undefined) {
+    drawIntroCard(uiCtx, cw, ch, opts.intro, opts.introTime ?? 0);
+    return;
+  }
   const state = world.state;
   drawHud(uiCtx, cw, ch, world, {
     time,
@@ -125,7 +129,10 @@ function drawUi(screen, time, opts) {
     dialogue: state.lastDialogue,
     toasts: state.quest.messages,
   });
-  if (screen === SCREEN_PAUSED) drawPause(uiCtx, cw, ch);
+  if (screen === SCREEN_PAUSED) {
+    drawPause(uiCtx, cw, ch);
+    drawJournal(uiCtx, 20, ch - 260, 400, 240, world);
+  }
   if (screen === SCREEN_VICTORY) drawVictory(uiCtx, cw, ch, state, time);
 }
 
@@ -151,8 +158,12 @@ function runGame() {
   window.__lumenwild.input = input;
   window.__lumenwild.getScreen = () => screen;
   const audio = createAudio();
+  audio.loadMuted();
   let screen = SCREEN_TITLE;
   let showHelp = false;
+  // the opening story cards: -1 when not showing, else the card index
+  let intro = -1;
+  let introTime = 0;
   let accumulator = 0;
   let last = performance.now();
   let stepPhase = 0;
@@ -163,10 +174,22 @@ function runGame() {
   }
 
   function startGame() {
+    // show the three opening cards once per run, then the quest
+    intro = 0;
+    introTime = 0;
     screen = SCREEN_PLAY;
     accumulator = 0;
     audio.start();
-    announce('Lumenwild. Talk to Elder Marrow in Lumenleaf to begin the quest.');
+    announce('The Long Dark. Press Space to turn the page.');
+  }
+
+  function advanceIntro() {
+    intro += 1;
+    introTime = 0;
+    if (intro >= 3) {
+      intro = -1;
+      announce('Lumenwild. Talk to Elder Marrow in Lumenleaf to begin the quest.');
+    }
   }
 
   function restart() {
@@ -186,6 +209,10 @@ function runGame() {
       return;
     }
     if (screen === SCREEN_PLAY) {
+      if (intro >= 0) {
+        if (actions & ACTION_CONFIRM) advanceIntro();
+        return;
+      }
       if (actions & ACTION_PAUSE) {
         screen = SCREEN_PAUSED;
         announce('Paused.');
@@ -238,25 +265,32 @@ function runGame() {
     handleActions(input.takeActions());
 
     if (screen === SCREEN_PLAY || screen === SCREEN_VICTORY) {
-      accumulator += dt;
-      let steps = 0;
-      while (accumulator >= STEP && steps < 5) {
-        const dir = input.direction();
-        const events = world.step(STEP, { dx: dir.dx, dy: dir.dy, sprint: input.sprinting(), interact: false });
-        handleEvents(events);
-        // footsteps every few steps while moving
-        if (world.state.player.moving) {
-          stepPhase += STEP;
-          const interval = world.state.player.sprinting ? 0.26 : 0.36;
-          if (stepPhase >= interval) {
-            stepPhase = 0;
-            audio.step(world.tileAt(world.state.player.x, world.state.player.y) === 2);
+      if (intro >= 0) {
+        // the world keeps living behind the story cards, but the player waits
+        introTime += dt;
+        world.step(STEP, { dx: 0, dy: 0, sprint: false, interact: false });
+        accumulator = 0;
+      } else {
+        accumulator += dt;
+        let steps = 0;
+        while (accumulator >= STEP && steps < 5) {
+          const dir = input.direction();
+          const events = world.step(STEP, { dx: dir.dx, dy: dir.dy, sprint: input.sprinting(), interact: false });
+          handleEvents(events);
+          // footsteps every few steps while moving
+          if (world.state.player.moving) {
+            stepPhase += STEP;
+            const interval = world.state.player.sprinting ? 0.26 : 0.36;
+            if (stepPhase >= interval) {
+              stepPhase = 0;
+              audio.step(world.tileAt(world.state.player.x, world.state.player.y) === 2);
+            }
           }
+          accumulator -= STEP;
+          steps += 1;
         }
-        accumulator -= STEP;
-        steps += 1;
+        if (steps >= 5) accumulator = 0;
       }
-      if (steps >= 5) accumulator = 0;
     } else {
       accumulator = 0;
       // keep the title screen's world alive (animals, particles)
@@ -267,7 +301,7 @@ function runGame() {
     const p = world.state.player;
     renderer.updateCamera(p.x, p.y, dt * 60);
     renderer.draw(world.state.time);
-    drawUi(screen, world.state.time, { showHelp });
+    drawUi(screen, world.state.time, { showHelp, intro: intro >= 0 ? intro : null, introTime });
   }
 
   document.addEventListener('visibilitychange', () => {

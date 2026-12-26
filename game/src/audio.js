@@ -133,7 +133,17 @@ export function createAudio() {
   return {
     start,
     get muted() { return muted; },
-    toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.22; return muted; },
+    /** Mute preference survives a reload; sandboxed iframes can refuse localStorage. */
+    loadMuted() {
+      try { if (window.localStorage.getItem('lumenwild.muted') === '1') muted = true; } catch { /* storage may be blocked */ }
+      return muted;
+    },
+    toggleMute() {
+      muted = !muted;
+      if (master) master.gain.value = muted ? 0 : 0.22;
+      try { window.localStorage.setItem('lumenwild.muted', muted ? '1' : '0'); } catch { /* storage may be blocked */ }
+      return muted;
+    },
     /** Chime for lighting a beacon; the final one is a rising arpeggio. */
     beacon(final = false) {
       if (final) {
