@@ -51,6 +51,30 @@ export function createProps(world) {
     return x > 1640 && x < 2100 && y > 1290 && y < 1500;
   }
 
+  /**
+   * The roads must stay open for the cart and the villagers: no solid prop within `margin` of a
+   * road, plaza or bridge tile, nor within 34 px of a building (so doorways are reachable).
+   */
+  function nearRoad(x, y, margin) {
+    const r = Math.ceil(margin / TILE);
+    const tx = Math.floor(x / TILE);
+    const ty = Math.floor(y / TILE);
+    for (let oy = -r; oy <= r; oy += 1) {
+      for (let ox = -r; ox <= r; ox += 1) {
+        const c = tileCode(tx + ox, ty + oy);
+        if (c === T.ROAD || c === T.PLAZA || c === T.BRIDGE) return true;
+      }
+    }
+    return false;
+  }
+
+  function nearBuilding(x, y, margin) {
+    for (const b of BUILDINGS) {
+      if (x > b.x - margin && x < b.x + b.w + margin && y > b.y - margin && y < b.y + b.h + margin) return true;
+    }
+    return false;
+  }
+
   // Try to place one prop of a kind within a region, checking terrain suitability
   function tryPlace(kind, x, y) {
     const tx = Math.floor(x / TILE);
@@ -58,6 +82,12 @@ export function createProps(world) {
     const code = tileCode(tx, ty);
     if (code === T.WATER || code === T.ROAD || code === T.PLAZA || code === T.BRIDGE || code === T.FARM) return false;
     if (inPlazaOrStructureArea(x, y)) return false;
+    // solid props keep off the roads, the plaza and every doorway
+    const solidKind = kind === 'pine' || kind === 'tree' || kind === 'rock' || kind === 'boulder' || kind === 'stump';
+    if (solidKind) {
+      if (nearRoad(x, y, 46)) return false;
+      if (nearBuilding(x, y, 52)) return false;
+    }
     if (!isClear(x, y, kind === 'pine' || kind === 'tree' ? 70 : 26)) return false;
     // spacing against existing props
     const start = props.length - 1;
