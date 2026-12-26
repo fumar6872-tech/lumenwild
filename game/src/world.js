@@ -4,6 +4,91 @@
 import { ANIMALS, BEACON_IDS, LANDMARKS, NPC_DEFS, PLAYER, SPAWN, T, TERRAIN_INFO, TILE, VEHICLES, WORLD } from './config.js';
 import { MAP } from './mapdata.js';
 import { createRandom } from './random.js';
+import { createLife } from './life.js';
+
+/**
+ * Each villager's daily round: the points they walk between. The first stop is home; they
+ * linger, then move on. These are hand-placed on walkable ground near their landmarks.
+ */
+const NPC_ROUTES = {
+  elder: [{ x: 1800, y: 1425 }, { x: 1866, y: 1470 }, { x: 1930, y: 1430 }, { x: 1830, y: 1520 }],
+  fox: [{ x: 2252, y: 1328 }, { x: 2340, y: 1290 }, { x: 2420, y: 1330 }, { x: 2300, y: 1380 }],
+  fisher: [{ x: 2110, y: 1240 }, { x: 2160, y: 1180 }, { x: 2090, y: 1160 }, { x: 2040, y: 1220 }],
+  smith: [{ x: 1950, y: 1430 }, { x: 2020, y: 1400 }, { x: 1960, y: 1500 }, { x: 1880, y: 1480 }],
+  keeper: [{ x: 2985, y: 1760 }, { x: 3040, y: 1700 }, { x: 3100, y: 1760 }, { x: 3020, y: 1820 }],
+  scout: [{ x: 2800, y: 640 }, { x: 2860, y: 600 }, { x: 2900, y: 680 }, { x: 2840, y: 720 }],
+};
+
+/**
+ * Dialogue arcs: what each villager says before the quest, while it runs, and once all the
+ * beacons burn. Keyed by npc id and quest stage (0 = not started, 1..4 = beacons lit, 5 = done).
+ */
+const NPC_LINES = {
+  elder: [
+    'The Long Dark fell on Lumenwild. Light the five beacons and the wild will breathe again.',
+    'One lamp burns. The windmill turns - follow the road east, keeper.',
+    'Two lamps. Sunmere Bridge is next, where the lake narrows.',
+    'Three lamps. The harbor waits beyond the water. Take the skiff if the road is long.',
+    'Four lamps. Only Skyspire Watch is dark. Climb the ridge and finish it.',
+    'All five burn. Look - the village is waking. You did this, keeper.',
+  ],
+  fox: [
+    'The bridge is the only dry road across Sunmere. A boat helps on the water.',
+    'A lamp lit at the shrine? I felt the ground warm under my boots.',
+    'This bridge was a beacon once. The old keepers hung lanterns from the rails.',
+    'Two lamps and a bridge to go. The harbor lighthouse will guide the boats home.',
+    'Only the watchtower left. Roan knows the ridge paths better than I do.',
+    'The bridge lamps are lit again. Every cart on the road can see its way now.',
+  ],
+  fisher: [
+    'Take the skiff Marigold if you like. She floats where your boots cannot.',
+    'Marigold sits by the pier north of the square. Mind the reeds.',
+    'With the windmill turning, the lake fish come up to the surface again.',
+    'I saw the bridge lamps from the water this morning. Strange, lovely light.',
+    'The lighthouse beam crosses the lake at night now. Sailors will find us again.',
+    'Ducks on the lake, gulls over the pier. The harbor is alive.',
+  ],
+  smith: [
+    'Old Bellow waits by the square. She is quick on the road.',
+    'The cart runs best on the stoned road. Off-road she is heavy as a wet sack.',
+    'Hauling timber for the shrine - the beacon fires need good dry wood.',
+    'The bridge is passable, but the cart will not cross the lake. Take the boat.',
+    'One more beacon and I can put the forge out for the night.',
+    'The forge is cold, the village is warm. Best trade I ever made.',
+  ],
+  keeper: [
+    'Mind the tide line, the sand is softer than it looks.',
+    'A lamp on the shrine? I can see the glow from my tower window.',
+    'The windmill sails catch the light now. It is like a second sun.',
+    'The bridge lamps are burning - boats will follow the shore again.',
+    'I have trimmed the wick. Come up the stairs and light it with me.',
+    'The beam sweeps the whole coast. Every ship will find the harbor.',
+  ],
+  scout: [
+    'The tower is up the ridge. Follow the stone steps north.',
+    'The shrine glow reaches even up here. The ridge folk are talking about it.',
+    'I watched the windmill turn from the ridge all morning. Good sign.',
+    'The bridge is lit. Half the world is warm again.',
+    'The lighthouse beam crosses the lake - one last climb, keeper.',
+    'The flag flies over Skyspire again, and the birds have come back.',
+  ],
+};
+
+/** A short story beat shown when each beacon is lit: who kept it, and what returns. */
+const BEACON_STORIES = {
+  shrine: { keeper: 'Sister Wren of the Shrine', beat: 'Emberfall burns again. The Mosswood shrine flowers open in the night.' },
+  windmill: { keeper: 'Miller Halda\'s grandmother', beat: 'The Windmill of Tides turns. Grain dust drifts over Golden Fields.' },
+  bridge: { keeper: 'Tamsin, Bridge Guard', beat: 'Lanterns relight along Sunmere Bridge. Boats follow the rails home.' },
+  lighthouse: { keeper: 'Old Bram, Dockhand', beat: 'The Harbor Lighthouse beam sweeps the coast. Ships find Lumenleaf again.' },
+  tower: { keeper: 'Roan, Ridge Scout', beat: 'The Skyspire flag rises. Birds return to the ridge in great flocks.' },
+};
+
+/** The world visibly wakes as each beacon lights: lanterns along the paths come on. */
+const PATH_LANTERNS = [
+  { x: 1900, y: 1360, litAt: 1 }, { x: 2060, y: 1300, litAt: 1 }, { x: 2200, y: 1270, litAt: 2 },
+  { x: 2400, y: 1240, litAt: 3 }, { x: 2600, y: 1240, litAt: 3 }, { x: 2800, y: 1600, litAt: 4 },
+  { x: 2960, y: 1700, litAt: 4 }, { x: 2820, y: 800, litAt: 5 }, { x: 2860, y: 600, litAt: 5 },
+];
 
 export const EVENT_BEACON = 1;
 export const EVENT_ENTER_VEHICLE = 2;
@@ -83,12 +168,17 @@ export function createWorld(seed) {
       { id: 'boat', kind: 'boat', name: VEHICLES.boat.name, x: VEHICLES.boat.x, y: VEHICLES.boat.y, angle: -0.3, occupied: false, bob: 0, vx: 0, vy: 0 },
       { id: 'cart', kind: 'cart', name: VEHICLES.cart.name, x: VEHICLES.cart.x, y: VEHICLES.cart.y, angle: 0, occupied: false, bob: 0, vx: 0, vy: 0 },
     ],
-    npcs: NPC_DEFS.map((n) => ({ ...n, homeX: n.x, homeY: n.y, phase: random() * Math.PI * 2, facing: 'down', said: false })),
+    npcs: NPC_DEFS.map((n) => ({ ...n, homeX: n.x, homeY: n.y, phase: random() * Math.PI * 2, facing: 'down', said: false, route: NPC_ROUTES[n.id] ?? null, routeIndex: 0, linger: 1 + random() * 3, walkPhase: 0, walking: false })),
     animals: [],
     particles: [],
     events: 0,
     stats: { steps: 0, distance: 0, beaconsLit: 0 },
+    lanterns: PATH_LANTERNS.map((l) => ({ ...l, lit: false })),
+    storyBeats: [],
+    // a dusk storm rolls over after the third beacon (stakes), then clears
+    storm: 0, stormTriggered: false,
   };
+  let life = null;
 
   // ---- animals -------------------------------------------------------------
   function spawnAnimals() {
@@ -216,6 +306,15 @@ export function createWorld(seed) {
     state.quest.litCount += 1;
     state.quest.currentIndex += 1;
     state.stats.beaconsLit += 1;
+    const story = BEACON_STORIES[landmark.id];
+    if (story) {
+      state.lastDialogue = { speaker: story.keeper, role: 'Keeper\'s Memory', text: story.beat, time: state.time };
+      state.storyBeats = state.storyBeats ?? [];
+      state.storyBeats.push(story.beat);
+    }
+    // the village wakes: path lanterns come on one region at a time
+    for (const l of state.lanterns) if (!l.lit && state.quest.litCount >= l.litAt) l.lit = true;
+    if (life) life.setNight(1 - state.quest.litCount / BEACON_IDS.length);
     let events = EVENT_BEACON;
     if (state.quest.litCount >= BEACON_IDS.length) {
       state.quest.completed = true;
@@ -280,7 +379,10 @@ export function createWorld(seed) {
     if (bestNpc) {
       p.talkTarget = bestNpc;
       bestNpc.said = true;
-      state.lastDialogue = { speaker: bestNpc.name, role: bestNpc.role, text: bestNpc.line, time: state.time };
+      const lines = NPC_LINES[bestNpc.id] ?? [bestNpc.line];
+      const stage = Math.min(lines.length - 1, state.quest.completed ? 5 : state.quest.litCount);
+      const line = lines[stage] ?? bestNpc.line;
+      state.lastDialogue = { speaker: bestNpc.name, role: bestNpc.role, text: line, time: state.time };
       events |= EVENT_TALK;
       if (bestNpc.id === 'elder') events |= startQuest();
       if (bestNpc.id === 'fisher') message('The skiff "Marigold" floats at the pier north of the square.', 'info');
@@ -424,10 +526,35 @@ export function createWorld(seed) {
         if (canOccupy(nx, ny, p.vehicle ? 'boat' : 'foot', PLAYER.radius)) { p.x = nx; p.y = ny; if (p.vehicle) { p.vehicle.x = nx; p.vehicle.y = ny; } }
       }
       n.near = d < 160;
-      if (d < 160) {
+      // daily routine: linger at a stop, then walk to the next one
+      n.walking = false;
+      if (n.route && !n.near) {
+        const target = n.route[n.routeIndex % n.route.length];
+        const dist = Math.hypot(target.x - n.x, target.y - n.y);
+        if (n.linger > 0) {
+          n.linger -= dt;
+        } else if (dist > 6) {
+          const step = Math.min(dist, n.walkSpeed * dt);
+          const nx = n.x + ((target.x - n.x) / dist) * step;
+          const ny = n.y + ((target.y - n.y) / dist) * step;
+          if (canOccupy(nx, ny, 'foot', 10) && Math.abs(nx - p.x) + Math.abs(ny - p.y) > 20) {
+            n.x = nx; n.y = ny;
+            n.walking = true;
+            n.walkPhase += dt * 7;
+            if (Math.abs(target.x - n.x) > Math.abs(target.y - n.y)) n.facing = target.x > n.x ? 'right' : 'left';
+            else n.facing = target.y > n.y ? 'down' : 'up';
+          } else {
+            n.linger = 0.5;
+          }
+        } else {
+          n.routeIndex += 1;
+          n.linger = 2.5 + random() * 4;
+        }
+      }
+      if (d < 160 && !n.walking) {
         if (Math.abs(p.x - n.x) > Math.abs(p.y - n.y)) n.facing = p.x > n.x ? 'right' : 'left';
         else n.facing = p.y > n.y ? 'down' : 'up';
-      } else n.facing = 'down';
+      }
     }
 
     // Animals wander
@@ -463,6 +590,19 @@ export function createWorld(seed) {
 
     // Ambient particles (fireflies, pollen, embers) seeded deterministically
     updateParticles(dt);
+    // Living world: birds, butterflies, ducks, fish, sky tint
+    if (life) life.update(dt, p.x, p.y);
+
+    // The storm after the third beacon: darkens and rains for a while, then clears.
+    if (state.quest.litCount >= 3 && !state.stormTriggered) {
+      state.stormTriggered = true;
+      state.storm = 0.01;
+      message('A cold wind rises. The dark pushes back - keep going, keeper.', 'info');
+    }
+    if (state.storm > 0) {
+      if (state.storm < 1 && state.quest.litCount < 5) state.storm = Math.min(1, state.storm + dt * 0.12);
+      else state.storm = Math.max(0, state.storm - dt * 0.22);
+    }
 
     state.events = events;
     return events;
@@ -499,9 +639,10 @@ export function createWorld(seed) {
   }
 
   spawnAnimals();
+  life = createLife(state, tileAt, random);
 
   return {
-    state, grid, cols, rows, random,
+    state, grid, cols, rows, random, life,
     tileAt, terrainAt, terrainName, isWalkable, hitsBuilding, canOccupy, setObstacleCheck,
     step, interact, lightBeacon, startQuest, currentTarget, message, moveEntity, findExitSpot,
   };

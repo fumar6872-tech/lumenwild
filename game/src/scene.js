@@ -3,7 +3,7 @@
 // "long dark" lighting pass (dusk tint + lantern glow around the player + beacon glows).
 import { LANDMARKS, PALETTE, PLAYER, WORLD } from './config.js';
 import { BUILDINGS } from './world.js';
-import { drawAnimal, drawBoat, drawCart, drawNpc, drawPlayer } from './entities.js';
+import { drawAnimal, drawBird, drawBoat, drawButterfly, drawCart, drawDuck, drawFish, drawLantern, drawNpc, drawPlayer } from './entities.js';
 import { drawBuilding, drawBeaconBeam, drawLandmarkLabel } from './structures.js';
 import { drawProp } from './props_render.js';
 
@@ -11,6 +11,7 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
   const ctx = canvas.getContext('2d');
   const view = { w: canvas.width, h: canvas.height, scale: 1 };
   let camera = { x: 1870, y: 1390 };
+  let shake = 0;
 
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -28,7 +29,7 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
   }
 
   function updateCamera(playerX, playerY, dt = 1) {
-    // smooth follow
+    // smooth follow with a little lookahead in the direction of travel
     const k = Math.min(1, 0.12 * dt);
     camera.x += (playerX - camera.x) * k;
     camera.y += (playerY - camera.y) * k;
@@ -37,6 +38,12 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
     const halfH = view.h / (2 * view.scale);
     camera.x = Math.max(Math.min(halfW, WORLD.width / 2), Math.min(WORLD.width - halfW, camera.x));
     camera.y = Math.max(Math.min(halfH, WORLD.height / 2), Math.min(WORLD.height - halfH, camera.y));
+    // bump shake: a decaying wobble after a collision (screen-space, applied at draw time)
+    shake = Math.max(0, shake - dt * 3.2);
+    if (shake > 0) {
+      camera.x += Math.sin(shake * 60) * shake * 4;
+      camera.y += Math.cos(shake * 47) * shake * 3;
+    }
   }
 
   function draw(time, opts = {}) {
@@ -113,6 +120,32 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
 
     // 6. ambient particles: fireflies and pollen
     drawParticles(ctx, state.particles, camX, camY, cw, ch, time);
+
+    // 6b. living world: ducks, jumping fish, butterflies, birds and lit path lanterns
+    if (world.life) {
+      const life = world.life;
+      for (const l of state.lanterns) {
+        if (!l.lit) continue;
+        if (l.x < camX - 60 || l.x > camX + cw + 60 || l.y < camY - 60 || l.y > camY + ch + 60) continue;
+        drawLantern(ctx, l, time);
+      }
+      for (const d of life.ducks) {
+        if (!d.placed || d.x < camX - 40 || d.x > camX + cw + 40 || d.y < camY - 40 || d.y > camY + ch + 40) continue;
+        drawDuck(ctx, d, time);
+      }
+      for (const f of life.fish) {
+        if (f.splash <= 0 || f.x < camX - 40 || f.x > camX + cw + 40 || f.y < camY - 40 || f.y > camY + ch + 40) continue;
+        drawFish(ctx, f, time);
+      }
+      for (const f of life.butterflies) {
+        if (f.x < camX - 20 || f.x > camX + cw + 20 || f.y < camY - 20 || f.y > camY + ch + 20) continue;
+        drawButterfly(ctx, f, time);
+      }
+      for (const b of life.birds) {
+        if (b.x < camX - 40 || b.x > camX + cw + 40 || b.y < camY - 80 || b.y > camY + ch + 80) continue;
+        drawBird(ctx, b);
+      }
+    }
 
     // 7. lighting / dusk tint + lantern glow (screen-space composite)
     drawLighting(ctx, state, camX, camY, cw, ch, time);
@@ -221,6 +254,30 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
     }
     ctx.restore();
 
+    // Sky tint: the world is dark before the beacons and warms as each one lights. A mid-quest
+    // storm (after the third beacon) rolls over for a while, then clears.
+    const lit = state.quest.litCount;
+    const storm = state.storm > 0 ? Math.min(1, state.storm) : 0;
+    const dark = state.quest.started ? Math.max(0, 0.34 - lit * 0.055) + storm * 0.22 : 0;
+    if (dark > 0.005) {
+      ctx.fillStyle = `rgba(16, 22, 48, ${dark})`;
+      ctx.fillRect(camX, camY, cw, ch);
+    }
+    if (storm > 0.01) {
+      // rain: slanted streaks over the view
+      ctx.strokeStyle = `rgba(190, 210, 235, ${0.18 * storm})`;
+      ctx.lineWidth = 1;
+      const t = state.time;
+      for (let i = 0; i < 90; i += 1) {
+        const rx = camX + ((i * 137 + t * 260) % cw);
+        const ry = camY + ((i * 91 + t * 520) % ch);
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 4, ry + 14);
+        ctx.stroke();
+      }
+    }
+
     // A soft dusk vignette: dark at screen corners, warm around the player and lit beacons.
     ctx.save();
     const px = state.player.x;
@@ -297,5 +354,5 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
     ctx.restore();
   }
 
-  return { resize, updateCamera, draw, view, get camera() { return camera; } };
+  return { resize, updateCamera, draw, view, get camera() { return camera; }, bump() { shake = 1; } };
 }

@@ -176,14 +176,15 @@ export function drawPlayer(ctx, p, time) {
 export function drawNpc(ctx, n, time) {
   const x = n.x;
   const y = n.y;
-  const bob = Math.sin(time * 1.7 + n.phase) * 1.2;
+  const bob = n.walking ? Math.abs(Math.sin(n.walkPhase)) * 2.2 : Math.sin(time * 1.7 + n.phase) * 1.2;
+  const swing = n.walking ? Math.sin(n.walkPhase) * 3 : 0;
   drawShadow(ctx, x, y + 8, 11, 5, 0.28);
   ctx.save();
   ctx.translate(x, y - bob);
   // legs
   ctx.fillStyle = '#3b2f2a';
-  ctx.fillRect(-5, 2, 4, 8);
-  ctx.fillRect(1, 2, 4, 8);
+  ctx.fillRect(-5 + swing, 2, 4, 8);
+  ctx.fillRect(1 - swing, 2, 4, 8);
   // robe
   ctx.fillStyle = n.color;
   ctx.beginPath();
@@ -475,6 +476,123 @@ export function drawCart(ctx, v, time) {
   ctx.fillStyle = 'rgba(255,210,120,0.28)';
   ctx.beginPath();
   ctx.arc(36, 0, 11 + Math.sin(time * 4) * 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** A bird seen from above: flapping wings, and its shadow on the ground below. */
+export function drawBird(ctx, b) {
+  const flap = Math.sin(b.phase) * 0.7;
+  // shadow on the ground
+  ctx.fillStyle = 'rgba(10, 20, 24, 0.16)';
+  ctx.beginPath();
+  ctx.ellipse(b.x + 10, b.y + b.alt, 7, 2.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.fillStyle = b.kind === 'crow' ? '#2a2a30' : '#f2f2f0';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 5, 2.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-1, 0);
+  ctx.lineTo(-10, -6 * flap - 1);
+  ctx.lineTo(-3, 1);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(1, 0);
+  ctx.lineTo(10, -6 * flap - 1);
+  ctx.lineTo(3, 1);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** A butterfly: two fluttering wings around a moving body. */
+export function drawButterfly(ctx, f, time) {
+  const open = Math.abs(Math.sin(f.phase)) * 0.8 + 0.2;
+  ctx.save();
+  ctx.translate(f.x, f.y - 6 - Math.sin(time * 2 + f.phase) * 3);
+  ctx.fillStyle = f.color;
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath();
+  ctx.ellipse(-3 * open, 0, 3.4 * open + 0.6, 2.4, -0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(3 * open, 0, 3.4 * open + 0.6, 2.4, 0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#3a2a1c';
+  ctx.fillRect(-0.7, -2.4, 1.4, 5);
+  ctx.restore();
+}
+
+/** A duck paddling, with a V of ripples behind it. */
+export function drawDuck(ctx, d, time) {
+  const bob = Math.sin(time * 2.2 + d.phase) * 1.2;
+  ctx.save();
+  ctx.translate(d.x, d.y + bob);
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(-8, 4);
+  ctx.quadraticCurveTo(-18, 10, -24, 12);
+  ctx.moveTo(-8, -4);
+  ctx.quadraticCurveTo(-18, -10, -24, -12);
+  ctx.stroke();
+  ctx.rotate(d.angle * 0.15);
+  ctx.fillStyle = '#efe8d6';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 8, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#3a302a';
+  ctx.beginPath();
+  ctx.arc(6, -2, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e8a33a';
+  ctx.beginPath();
+  ctx.moveTo(8, -2);
+  ctx.lineTo(12, -1);
+  ctx.lineTo(8, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** A fish breaking the surface: a small arc of body and a splash ring. */
+export function drawFish(ctx, f, time) {
+  if (f.splash <= 0) return;
+  const t = 1 - f.splash;
+  const h = Math.sin(t * Math.PI) * 10;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255,255,255,${0.5 * f.splash})`;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(f.x, f.y, 6 + (1 - f.splash) * 14, 2.6 + (1 - f.splash) * 6, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#c9d6dd';
+  ctx.beginPath();
+  ctx.ellipse(f.x, f.y - h, 5, 2.2, -0.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** A lit path lantern: a small warm pool of light with a flicker. */
+export function drawLantern(ctx, l, time) {
+  const flick = 0.8 + Math.sin(time * 5 + l.x) * 0.15;
+  ctx.save();
+  ctx.fillStyle = 'rgba(60, 40, 24, 0.85)';
+  ctx.fillRect(l.x - 1.5, l.y - 14, 3, 14);
+  const g = ctx.createRadialGradient(l.x, l.y - 16, 1, l.x, l.y - 16, 34);
+  g.addColorStop(0, `rgba(255, 214, 120, ${0.42 * flick})`);
+  g.addColorStop(1, 'rgba(255, 214, 120, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(l.x, l.y - 16, 34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = `rgba(255, 230, 150, ${flick})`;
+  ctx.beginPath();
+  ctx.arc(l.x, l.y - 16, 2.6, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }

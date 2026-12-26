@@ -5,7 +5,7 @@
 // ?shot=start|play|boat|end stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
 import { SPAWN, STEP } from './config.js';
-import { createWorld, EVENT_BEACON, EVENT_ENTER_VEHICLE, EVENT_EXIT_VEHICLE, EVENT_NOTE, EVENT_QUEST_DONE, EVENT_QUEST_START, EVENT_TALK } from './world.js';
+import { createWorld, EVENT_BEACON, EVENT_BLOCKED, EVENT_ENTER_VEHICLE, EVENT_EXIT_VEHICLE, EVENT_NOTE, EVENT_QUEST_DONE, EVENT_QUEST_START, EVENT_TALK } from './world.js';
 import { ACTION_CONFIRM, ACTION_HELP, ACTION_INTERACT, ACTION_MUTE, ACTION_PAUSE, ACTION_RESTART, createInput } from './input.js';
 import { createRenderer } from './scene.js';
 import { buildTerrainCanvas } from './terrain.js';
@@ -228,6 +228,7 @@ function runGame() {
     if (events & EVENT_ENTER_VEHICLE) audio.enterVehicle(world.state.player.vehicle?.kind === 'boat' ? 'boat' : 'cart');
     if (events & EVENT_EXIT_VEHICLE) audio.step(false);
     if (events & EVENT_NOTE) audio.denied();
+    if (events & EVENT_BLOCKED) { audio.bump(); renderer.bump(); }
   }
 
   function frame(now) {

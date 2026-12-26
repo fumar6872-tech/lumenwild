@@ -159,5 +159,7 @@ export function createAudio() {
       else { blip(180, 0.14, 'sawtooth', 0.12, 0, 120); }
     },
     denied() { blip(220, 0.15, 'square', 0.08, 0, 160); },
+    /** A dull knock when the cart hits something. */
+    bump() { blip(95, 0.09, 'sine', 0.12, 0, 60); noiseBurst(0.08, 0.06, 400); },
   };
 }
