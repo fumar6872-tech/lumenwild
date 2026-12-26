@@ -161,8 +161,8 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
     ctx.fillRect(camX, camY, cw, ch);
     ctx.globalCompositeOperation = 'source-over';
 
-    // 8. interaction prompt above the nearest interactable
-    drawPrompt(ctx, world, time);
+    // 8. interaction prompt above the nearest interactable (never under the title / story cards)
+    if (!opts.hidePrompt) drawPrompt(ctx, world, time);
 
     ctx.restore();
   }

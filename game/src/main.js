@@ -27,6 +27,7 @@ const status = document.getElementById('status');
 const world = createWorld(seed);
 // Debug handle for automated checks in a browser console.
 window.__lumenwild = { world, seed };
+window.__lumenwild.renderer = () => renderer;
 const props = createProps(world);
 world.setObstacleCheck((x, y, r) => props.collides(x, y, r));
 
@@ -141,9 +142,11 @@ function runShot(name) {
   const scene = stageShot(name, world);
   renderer.updateCamera(world.state.player.x, world.state.player.y, 100);
   renderer.updateCamera(world.state.player.x, world.state.player.y, 100);
+  // the title shot has no prompt: nothing to interact with behind the title veil
+  const hidePrompt = scene.screen === SCREEN_TITLE;
   let painted = 0;
   function paint() {
-    renderer.draw(world.state.time);
+    renderer.draw(world.state.time, { hidePrompt });
     drawUi(scene.screen, world.state.time, { showHelp: false });
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
@@ -300,7 +303,9 @@ function runGame() {
 
     const p = world.state.player;
     renderer.updateCamera(p.x, p.y, dt * 60);
-    renderer.draw(world.state.time);
+    // the title screen and the opening story cards hide the world-space interact prompt
+    const hidePrompt = screen === SCREEN_TITLE || intro >= 0;
+    renderer.draw(world.state.time, { hidePrompt });
     drawUi(screen, world.state.time, { showHelp, intro: intro >= 0 ? intro : null, introTime });
   }
 
