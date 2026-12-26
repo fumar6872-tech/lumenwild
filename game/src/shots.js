@@ -46,11 +46,12 @@ export function stageShot(name, world) {
     state.quest.started = true;
     state.quest.messages = [];
     lightInOrder(world, [BEACON_IDS[0], BEACON_IDS[1], BEACON_IDS[2]]);
-    // board the skiff and row across Sunmere Lake toward the lighthouse on the far shore
+    // board the skiff out in open water and row toward the lighthouse on the far shore; the start
+    // is chosen so the drift below keeps the whole hull on water (no beached corner)
     const boat = state.vehicles.find((v) => v.kind === 'boat');
-    boat.x = 2450;
-    boat.y = 1040;
-    boat.angle = 0.5;
+    boat.x = 2300;
+    boat.y = 900;
+    boat.angle = 0.1;
     boat.bob = 1.2;
     boat.occupied = true;
     state.player.vehicle = boat;
