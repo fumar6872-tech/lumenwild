@@ -44,7 +44,7 @@ export function buildTerrainCanvas(grid) {
   drawSeams(ctx, grid, cols, rows, random);
 
   // 4. Shoreline: depth gradient, sand bank, foam line
-  drawShoreline(ctx, grid, cols, rows, random);
+  drawShoreline(ctx, grid, cols, rows);
 
   return canvas;
 }
@@ -254,114 +254,113 @@ function drawSeams(ctx, grid, cols, rows, random) {
 }
 
 /**
- * The shoreline. A multi-source BFS from every land pixel (10 px steps) gives each water pixel
- * its distance from the bank. Water is painted by depth band as soft overlapping blobs so the
- * edge curves rather than corners; land gets a sandy rim; a bright foam line follows the
- * zero-distance contour with a broken second ring just outside it.
+ * The shoreline. Two distance fields (multi-source BFS on a 10 px grid) give every water pixel
+ * its distance from land and every land pixel its distance from water. They are blended into a
+ * low-res overlay and upscaled with smoothing, so the bank reads as one continuous feathered
+ * gradient: pale shallows to deep lake, a soft sand rim on the land, and a single low-contrast
+ * foam line that follows the contour - no per-tile circles, no checker, no hard tile corners.
  */
-function drawShoreline(ctx, grid, cols, rows, random) {
+function drawShoreline(ctx, grid, cols, rows) {
   const RES = 10;
   const fw = Math.ceil(WORLD.width / RES);
   const fh = Math.ceil(WORLD.height / RES);
-  const dist = new Uint16Array(fw * fh).fill(9999);
-  const queue = new Int32Array(fw * fh);
   const codeAt = (fx, fy) => {
     const tx = Math.min(cols - 1, Math.max(0, Math.floor((fx * RES) / TILE)));
     const ty = Math.min(rows - 1, Math.max(0, Math.floor((fy * RES) / TILE)));
     return grid[ty * cols + tx];
   };
-  let head = 0;
-  let tail = 0;
-  for (let fy = 0; fy < fh; fy += 1) {
-    for (let fx = 0; fx < fw; fx += 1) {
-      if (codeAt(fx, fy) !== T.WATER) {
-        dist[fy * fw + fx] = 0;
-        queue[tail++] = fy * fw + fx;
-      }
-    }
-  }
-  while (head < tail) {
-    const idx = queue[head++];
-    const x = idx % fw;
-    const y = (idx / fw) | 0;
-    const d = dist[idx];
-    if (d > 80) continue;
-    if (x > 0 && dist[idx - 1] > d + 1) { dist[idx - 1] = d + 1; queue[tail++] = idx - 1; }
-    if (x < fw - 1 && dist[idx + 1] > d + 1) { dist[idx + 1] = d + 1; queue[tail++] = idx + 1; }
-    if (y > 0 && dist[idx - fw] > d + 1) { dist[idx - fw] = d + 1; queue[tail++] = idx - fw; }
-    if (y < fh - 1 && dist[idx + fw] > d + 1) { dist[idx + fw] = d + 1; queue[tail++] = idx + fw; }
-  }
 
-  // water depth bands (pale shallows -> deep lake)
-  const bands = [
-    { max: 2, color: 'rgba(150, 222, 236, 0.55)' },
-    { max: 4, color: 'rgba(98, 192, 224, 0.34)' },
-    { max: 7, color: 'rgba(56, 152, 202, 0.22)' },
-    { max: 12, color: 'rgba(26, 100, 160, 0.16)' },
-    { max: 24, color: 'rgba(14, 62, 122, 0.18)' },
-  ];
-  for (const band of bands) {
-    ctx.fillStyle = band.color;
+  // water distance from land (0 on land) and land distance from water (0 on water)
+  const distLand = new Uint16Array(fw * fh).fill(9999);
+  const distWater = new Uint16Array(fw * fh).fill(9999);
+  const queue = new Int32Array(fw * fh);
+  const bfs = (dist, seedIsLand) => {
+    let head = 0;
+    let tail = 0;
     for (let fy = 0; fy < fh; fy += 1) {
       for (let fx = 0; fx < fw; fx += 1) {
-        const d = dist[fy * fw + fx];
-        if (d === 0 || d > band.max) continue;
-        ctx.beginPath();
-        ctx.arc(fx * RES + RES / 2 + (random() - 0.5) * 4, fy * RES + RES / 2 + (random() - 0.5) * 4, RES * 0.8, 0, Math.PI * 2);
-        ctx.fill();
+        const isLand = codeAt(fx, fy) !== T.WATER;
+        if (isLand === seedIsLand) {
+          dist[fy * fw + fx] = 0;
+          queue[tail++] = fy * fw + fx;
+        }
       }
     }
-  }
+    while (head < tail) {
+      const idx = queue[head++];
+      const x = idx % fw;
+      const y = (idx / fw) | 0;
+      const d = dist[idx];
+      if (d > 40) continue;
+      if (x > 0 && dist[idx - 1] > d + 1) { dist[idx - 1] = d + 1; queue[tail++] = idx - 1; }
+      if (x < fw - 1 && dist[idx + 1] > d + 1) { dist[idx + 1] = d + 1; queue[tail++] = idx + 1; }
+      if (y > 0 && dist[idx - fw] > d + 1) { dist[idx - fw] = d + 1; queue[tail++] = idx - fw; }
+      if (y < fh - 1 && dist[idx + fw] > d + 1) { dist[idx + fw] = d + 1; queue[tail++] = idx + fw; }
+    }
+  };
+  bfs(distLand, true);
+  bfs(distWater, false);
 
-  // land side: a sandy rim fading into the grass, skipped on rock and built ground
-  const rim = [
-    { max: 2, color: 'rgba(226, 201, 140, 0.50)' },
-    { max: 5, color: 'rgba(214, 190, 130, 0.30)' },
-    { max: 9, color: 'rgba(202, 180, 122, 0.15)' },
-  ];
-  for (const band of rim) {
-    ctx.fillStyle = band.color;
-    for (let fy = 0; fy < fh; fy += 1) {
-      for (let fx = 0; fx < fw; fx += 1) {
-        const d = dist[fy * fw + fx];
-        if (d === 0 || d > band.max) continue;
-        const code = codeAt(fx, fy);
-        if (code === T.ROCK || code === T.BRIDGE || code === T.PLAZA || code === T.ROAD) continue;
-        ctx.beginPath();
-        ctx.arc(fx * RES + RES / 2, fy * RES + RES / 2, RES * 0.9, 0, Math.PI * 2);
-        ctx.fill();
+  const low = document.createElement('canvas');
+  low.width = fw;
+  low.height = fh;
+  const lctx = low.getContext('2d');
+  const img = lctx.createImageData(fw, fh);
+  const data = img.data;
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const mix = (a, b, t) => a + (b - a) * t;
+
+  for (let fy = 0; fy < fh; fy += 1) {
+    for (let fx = 0; fx < fw; fx += 1) {
+      const i = fy * fw + fx;
+      const o = i * 4;
+      const code = codeAt(fx, fy);
+      const dw = distWater[i]; // distance from water: 0 on water, >=1 on land
+      const dl = distLand[i]; // distance from land: 0 on land, >=1 on water
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+
+      if (code === T.WATER) {
+        // depth: a continuous gradient from the pale shallows to the deep lake
+        const t = Math.min(1, smooth(Math.min(1, dl / 16)));
+        r = mix(150, 16, t);
+        g = mix(222, 62, t);
+        b = mix(236, 126, t);
+        a = mix(0.5, 0.16, t);
+        // foam: one soft band hugging the bank (a gaussian around dl = 1), low contrast
+        const foam = Math.exp(-(((dl - 1) / 0.85) ** 2)) * 0.30;
+        if (foam > 0.004) {
+          r = mix(r, 240, foam * 0.9);
+          g = mix(g, 250, foam * 0.9);
+          b = mix(b, 255, foam * 0.9);
+          a = Math.min(0.72, a + foam);
+        }
+      } else if (code !== T.ROCK && code !== T.BRIDGE && code !== T.PLAZA && code !== T.ROAD && dw >= 1) {
+        // sand rim on the land, feathered out so it blends into the grass instead of a hard line
+        const rim = Math.exp(-(((dw - 1) / 2.4) ** 2)) * 0.34;
+        if (rim > 0.004) {
+          r = 226;
+          g = 201;
+          b = 140;
+          a = rim;
+        }
       }
-    }
-  }
 
-  // foam: a soft halo and a bright line on the water side of the bank
-  ctx.fillStyle = 'rgba(236, 250, 255, 0.20)';
-  for (let fy = 0; fy < fh; fy += 1) {
-    for (let fx = 0; fx < fw; fx += 1) {
-      if (dist[fy * fw + fx] !== 1) continue;
-      ctx.beginPath();
-      ctx.arc(fx * RES + RES / 2, fy * RES + RES / 2, RES * 0.95, 0, Math.PI * 2);
-      ctx.fill();
+      if (a <= 0) continue;
+      data[o] = r;
+      data[o + 1] = g;
+      data[o + 2] = b;
+      data[o + 3] = Math.round(a * 255);
     }
   }
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-  for (let fy = 0; fy < fh; fy += 1) {
-    for (let fx = 0; fx < fw; fx += 1) {
-      if (dist[fy * fw + fx] !== 1) continue;
-      ctx.beginPath();
-      ctx.arc(fx * RES + RES / 2, fy * RES + RES / 2, RES * 0.55, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  // a second, broken ring one step out, so the edge reads as lapping water
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-  for (let fy = 0; fy < fh; fy += 1) {
-    for (let fx = 0; fx < fw; fx += 1) {
-      if (dist[fy * fw + fx] !== 2) continue;
-      if (random() < 0.45) continue;
-      ctx.beginPath();
-      ctx.arc(fx * RES + RES / 2, fy * RES + RES / 2, RES * 0.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
+  lctx.putImageData(img, 0, 0);
+
+  // upscale with smoothing: the 10 px mask becomes one continuous, feathered shore
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(low, 0, 0, WORLD.width, WORLD.height);
+  ctx.restore();
 }
