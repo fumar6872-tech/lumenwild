@@ -71,7 +71,7 @@ export function createWorld(seed) {
     terrainVersion: 0,
     player: {
       x: SPAWN.x, y: SPAWN.y, vx: 0, vy: 0, facing: 'down', moving: false, sprinting: false,
-      animTime: 0, speed: 0, vehicle: null, talkTarget: null,
+      animTime: 0, speed: 0, vehicle: null, talkTarget: null, bump: 0,
       vehicleCooldown: 0,
     },
     landmarks: LANDMARKS.map((l) => ({ ...l, lit: false })),
@@ -80,8 +80,8 @@ export function createWorld(seed) {
       order: BEACON_IDS.slice(), messages: [], lastMessageTime: -99,
     },
     vehicles: [
-      { id: 'boat', kind: 'boat', name: VEHICLES.boat.name, x: VEHICLES.boat.x, y: VEHICLES.boat.y, angle: -0.3, occupied: false, bob: 0 },
-      { id: 'cart', kind: 'cart', name: VEHICLES.cart.name, x: VEHICLES.cart.x, y: VEHICLES.cart.y, angle: 0, occupied: false, bob: 0 },
+      { id: 'boat', kind: 'boat', name: VEHICLES.boat.name, x: VEHICLES.boat.x, y: VEHICLES.boat.y, angle: -0.3, occupied: false, bob: 0, vx: 0, vy: 0 },
+      { id: 'cart', kind: 'cart', name: VEHICLES.cart.name, x: VEHICLES.cart.x, y: VEHICLES.cart.y, angle: 0, occupied: false, bob: 0, vx: 0, vy: 0 },
     ],
     npcs: NPC_DEFS.map((n) => ({ ...n, homeX: n.x, homeY: n.y, phase: random() * Math.PI * 2, facing: 'down', said: false })),
     animals: [],
@@ -149,27 +149,38 @@ export function createWorld(seed) {
   }
 
   // ---- movement ------------------------------------------------------------------
+  /**
+   * Move an entity toward (dx, dy) with swept, per-axis sliding collision: the step is split so
+   * no single move is longer than 6 px (no tunnelling at sprint or cart speed), and each axis is
+   * tried separately so the mover slides along a wall instead of sticking. Returns the distance
+   * actually travelled.
+   */
   function moveEntity(entity, dx, dy, radius, mode) {
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 6));
     const sx = dx / steps;
     const sy = dy / steps;
     let moved = 0;
     for (let i = 0; i < steps; i += 1) {
-      const nx = entity.x + sx;
-      const ny = entity.y + sy;
-      if (mode === 'boat' || isWalkable(nx, entity.y, mode) && !hitsBuilding(nx, entity.y, radius)) {
-        if (mode === 'boat' || !hitsBuilding(nx, entity.y, radius)) { entity.x = nx; moved += Math.abs(sx); }
-      }
-      if (mode === 'boat' || isWalkable(entity.x, ny, mode) && !hitsBuilding(entity.x, ny, radius)) {
-        if (mode === 'boat' || !hitsBuilding(entity.x, ny, radius)) { entity.y = ny; moved += Math.abs(sy); }
-      }
+      if (canOccupy(entity.x + sx, entity.y, mode, radius)) { entity.x += sx; moved += Math.abs(sx); }
+      if (canOccupy(entity.x, entity.y + sy, mode, radius)) { entity.y += sy; moved += Math.abs(sy); }
     }
     return moved;
   }
 
   function canOccupy(x, y, mode, radius) {
+    if (x < radius || y < radius || x > WORLD.width - radius || y > WORLD.height - radius) return false;
     if (!isWalkable(x, y, mode)) return false;
-    if (mode !== 'boat' && hitsBuilding(x, y, radius)) return false;
+    if (mode === 'boat') {
+      // a boat floats only on open water: no land, no bridge deck, no rocks breaking the surface
+      const code = tileAt(x, y);
+      if (code !== T.WATER) return false;
+      // keep a hull's width off the bank so the bow never beaches itself on the tile grid
+      for (const [ox, oy] of [[radius, 0], [-radius, 0], [0, radius], [0, -radius]]) {
+        if (tileAt(x + ox, y + oy) !== T.WATER) return false;
+      }
+      return !blockedByObstacle(x, y, radius * 0.6);
+    }
+    if (hitsBuilding(x, y, radius)) return false;
     return true;
   }
 
@@ -224,20 +235,19 @@ export function createWorld(seed) {
     // vehicle first if very close
     if (p.vehicle) {
       const v = p.vehicle;
-      // can exit only where there is walkable ground
-      if (canOccupy(p.x, p.y, 'foot', PLAYER.radius) || findExitSpot(v)) {
-        const spot = findExitSpot(v);
-        if (spot) {
-          p.x = spot.x; p.y = spot.y;
-          p.vehicle = null;
-          v.occupied = false;
-          p.vehicleCooldown = 0.4;
-          events |= EVENT_EXIT_VEHICLE;
-          message(`Left ${v.name}.`, 'info');
-        } else {
-          message('No dry ground to step onto here.', 'info');
-          events |= EVENT_NOTE;
-        }
+      // step off only onto dry, open ground beside the vehicle (never into water, trees or walls)
+      const spot = findExitSpot(v);
+      if (spot) {
+        p.x = spot.x; p.y = spot.y;
+        p.vehicle = null;
+        v.occupied = false;
+        v.vx = 0; v.vy = 0;
+        p.vehicleCooldown = 0.4;
+        events |= EVENT_EXIT_VEHICLE;
+        message(`Left ${v.name}.`, 'info');
+      } else {
+        message(v.kind === 'boat' ? 'No shore close enough to step onto.' : 'No clear ground beside the cart here.', 'info');
+        events |= EVENT_NOTE;
       }
       return events;
     }
@@ -278,24 +288,24 @@ export function createWorld(seed) {
       return events;
     }
     if (bestVehicle) {
-      const needsWater = bestVehicle.kind === 'boat';
-      const hereIsWater = tileAt(p.x, p.y) === T.WATER;
-      if (needsWater && !hereIsWater) {
-        // allow boarding from adjacent water
-        p.vehicle = bestVehicle;
-        bestVehicle.occupied = true;
-        p.x = bestVehicle.x; p.y = bestVehicle.y;
-        p.vehicleCooldown = 0.3;
-        events |= EVENT_ENTER_VEHICLE;
-        message(`Boarded ${bestVehicle.name}. Steer with WASD, press E to step off.`, 'quest');
-        return events;
+      const v = bestVehicle;
+      // board only from arm's reach, and only if the vehicle sits where it belongs
+      if (Math.hypot(v.x - p.x, v.y - p.y) > PLAYER.interactRadius + 14) return events;
+      if (v.kind === 'boat' && tileAt(v.x, v.y) !== T.WATER) {
+        message('The skiff is beached - push it to open water first.', 'info');
+        return EVENT_NOTE;
       }
-      p.vehicle = bestVehicle;
-      bestVehicle.occupied = true;
-      p.x = bestVehicle.x; p.y = bestVehicle.y;
+      if (v.kind === 'cart' && !isWalkable(v.x, v.y, 'cart')) {
+        message('The cart is stuck off the road.', 'info');
+        return EVENT_NOTE;
+      }
+      p.vehicle = v;
+      v.occupied = true;
+      v.vx = 0; v.vy = 0;
+      p.x = v.x; p.y = v.y;
       p.vehicleCooldown = 0.3;
       events |= EVENT_ENTER_VEHICLE;
-      message(`Boarded ${bestVehicle.name}. Steer with WASD, press E to step off.`, 'quest');
+      message(`Boarded ${v.name}. Steer with WASD, press E to step off.`, 'quest');
       return events;
     }
     return events;
@@ -303,13 +313,12 @@ export function createWorld(seed) {
 
   /** A walkable tile next to a vehicle (for stepping off the boat or cart). */
   function findExitSpot(v) {
-    const mode = v.kind === 'boat' ? 'foot' : 'foot';
-    for (let r = 40; r <= 120; r += 12) {
+    for (let r = 34; r <= 90; r += 10) {
       for (let a = 0; a < 8; a += 1) {
         const ang = (a / 8) * Math.PI * 2;
         const x = v.x + Math.cos(ang) * r;
         const y = v.y + Math.sin(ang) * r;
-        if (canOccupy(x, y, mode, PLAYER.radius)) return { x, y };
+        if (canOccupy(x, y, 'foot', PLAYER.radius)) return { x, y };
       }
     }
     return null;
@@ -335,19 +344,46 @@ export function createWorld(seed) {
 
     if (p.vehicle) {
       const v = p.vehicle;
-      const speed = PLAYER.boatSpeed;
+      const isBoat = v.kind === 'boat';
+      const radius = isBoat ? 24 : 26;
       const prevX = v.x, prevY = v.y;
-      v.x = Math.max(20, Math.min(WORLD.width - 20, v.x + dx * speed * dt));
-      v.y = Math.max(20, Math.min(WORLD.height - 20, v.y + dy * speed * dt));
-      p.x = v.x; p.y = v.y;
-      if (len > 0) {
-        v.angle = Math.atan2(dy, dx);
-        v.bob += dt * 3;
+      if (isBoat) {
+        // the skiff: direct steering, slower near the bank, blocked by land, rocks and the bridge
+        const nearShore = tileAt(v.x + Math.cos(v.angle) * 60, v.y + Math.sin(v.angle) * 60) !== T.WATER;
+        const speed = PLAYER.boatSpeed * (nearShore ? 0.55 : 1);
+        moveEntity(v, dx * speed * dt, dy * speed * dt, radius, 'boat');
+        if (len > 0) { v.angle = Math.atan2(dy, dx); v.bob += dt * 3; }
+        p.speed = len > 0 ? speed : 0;
+      } else {
+        // the cart: it has weight. It accelerates toward the wanted direction, brakes when
+        // released, carries momentum, and runs faster on roads than on grass or sand.
+        const here = tileAt(v.x, v.y);
+        const onRoad = here === T.ROAD || here === T.PLAZA || here === T.BRIDGE;
+        const top = PLAYER.cartSpeed * (onRoad ? 1 : here === T.SAND ? 0.62 : 0.78);
+        if (len > 0) {
+          v.vx += (dx * top - v.vx) * Math.min(1, dt * 2.6);
+          v.vy += (dy * top - v.vy) * Math.min(1, dt * 2.6);
+        } else {
+          v.vx *= Math.max(0, 1 - dt * 3.2);
+          v.vy *= Math.max(0, 1 - dt * 3.2);
+        }
+        const cartSpeed = Math.hypot(v.vx, v.vy);
+        moveEntity(v, v.vx * dt, v.vy * dt, radius, 'cart');
+        if (cartSpeed > 4) v.angle = Math.atan2(v.vy, v.vx);
+        p.speed = cartSpeed;
       }
-      p.moving = len > 0;
-      p.speed = len > 0 ? speed : 0;
+      const travelled = Math.hypot(v.x - prevX, v.y - prevY);
+      p.x = v.x; p.y = v.y;
+      p.moving = travelled > 0.05;
       p.animTime += dt;
-      state.stats.distance += Math.hypot(v.x - prevX, v.y - prevY);
+      state.stats.distance += travelled;
+      // bump feedback: wanted to move but could not, so the wheels/bow stop hard
+      const wanted = Math.hypot(dx, dy) * dt * (isBoat ? PLAYER.boatSpeed : PLAYER.cartSpeed);
+      if (len > 0 && travelled < wanted * 0.35) {
+        if (v.kind === 'cart') { v.vx *= 0.2; v.vy *= 0.2; }
+        p.bump = 1;
+        events |= EVENT_BLOCKED;
+      } else if (p.bump) p.bump = Math.max(0, p.bump - dt * 4);
       if (len > 0) {
         if (Math.abs(dx) > Math.abs(dy)) p.facing = dx > 0 ? ('right') : ('left');
         else p.facing = dy > 0 ? 'down' : 'up';
@@ -365,6 +401,10 @@ export function createWorld(seed) {
         p.animTime += dt * (sprinting ? 1.5 : 1);
         p.speed = speed;
         p.sprinting = sprinting;
+        // walked into a wall/tree/house: a small bump, no sliding stutter
+        const wanted = speed * dt;
+        if (moved < wanted * 0.3) { p.bump = 1; events |= EVENT_BLOCKED; }
+        else if (p.bump) p.bump = Math.max(0, p.bump - dt * 4);
       } else {
         p.moving = false;
         p.speed = 0;
@@ -373,9 +413,16 @@ export function createWorld(seed) {
       if (Math.hypot(p.x - prevX, p.y - prevY) < 0.01 && len > 0) p.moving = false;
     }
 
-    // NPCs idle bob/facing toward player when near
+    // NPCs are solid to the player (soft push), and turn to face someone nearby
     for (const n of state.npcs) {
       const d = Math.hypot(n.x - p.x, n.y - p.y);
+      const minD = PLAYER.radius + 12;
+      if (d < minD && d > 0.001) {
+        const push = (minD - d);
+        const nx = p.x + ((p.x - n.x) / d) * push;
+        const ny = p.y + ((p.y - n.y) / d) * push;
+        if (canOccupy(nx, ny, p.vehicle ? 'boat' : 'foot', PLAYER.radius)) { p.x = nx; p.y = ny; if (p.vehicle) { p.vehicle.x = nx; p.vehicle.y = ny; } }
+      }
       n.near = d < 160;
       if (d < 160) {
         if (Math.abs(p.x - n.x) > Math.abs(p.y - n.y)) n.facing = p.x > n.x ? 'right' : 'left';

@@ -46,11 +46,11 @@ export function stageShot(name, world) {
     state.quest.started = true;
     state.quest.messages = [];
     lightInOrder(world, [BEACON_IDS[0], BEACON_IDS[1], BEACON_IDS[2]]);
-    // board the skiff and row north-east across Sunmere Lake toward the lighthouse
+    // board the skiff and row across Sunmere Lake toward the lighthouse on the far shore
     const boat = state.vehicles.find((v) => v.kind === 'boat');
-    boat.x = 2300;
-    boat.y = 960;
-    boat.angle = -0.5;
+    boat.x = 2450;
+    boat.y = 1040;
+    boat.angle = 0.5;
     boat.bob = 1.2;
     boat.occupied = true;
     state.player.vehicle = boat;
@@ -59,7 +59,7 @@ export function stageShot(name, world) {
     state.player.facing = 'right';
     state.player.moving = true;
     state.player.animTime = 0.4;
-    for (let i = 0; i < 70; i += 1) world.step(STEP, { dx: 0.7, dy: -0.4, sprint: false, interact: false });
+    for (let i = 0; i < 70; i += 1) world.step(STEP, { dx: 0.75, dy: 0.35, sprint: false, interact: false });
     state.quest.messages = [];
     state.lastDialogue = { speaker: 'Old Bram', role: 'Dockhand', text: 'Take the skiff Marigold if you like. She floats where your boots cannot.', time: state.time - 1 };
     return { screen: SCREEN_PLAY };

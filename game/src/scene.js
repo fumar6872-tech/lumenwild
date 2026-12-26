@@ -84,6 +84,7 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
     for (const v of state.vehicles) {
       if (v.x < camX - 120 || v.x > camX + cw + 120 || v.y < camY - 120 || v.y > camY + ch + 120) continue;
       items.push({ y: v.y + 12, draw: () => (v.kind === 'boat' ? drawBoat(ctx, v, time) : drawCart(ctx, v, time)) });
+      if (v.kind === 'boat') drawWake(ctx, v, time);
     }
     if (!opts.hidePlayer) {
       items.push({ y: state.player.y + 8, draw: () => drawPlayer(ctx, state.player, time) });
@@ -93,11 +94,11 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
 
     // 4. landmarks: glowing beacons, labels, and target ring
     const target = world.currentTarget();
-    const view = { camX, cw, ch };
+    const viewBox = { camX, cw, ch };
     for (const l of state.landmarks) {
       if (l.x < camX - 200 || l.x > camX + cw + 200 || l.y < camY - 400 || l.y > camY + ch + 200) continue;
       drawBeaconBeam(ctx, l, time, target && target.id === l.id);
-      if (l.beacon) drawLandmarkLabel(ctx, l, target && target.id === l.id, time, view);
+      if (l.beacon) drawLandmarkLabel(ctx, l, target && target.id === l.id, time, viewBox);
     }
 
     // 5. target compass ring on the ground
@@ -137,6 +138,26 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
     const m = {};
     for (const l of state.landmarks) m[l.id] = l.lit;
     return m;
+  }
+
+  /** A spreading wake behind a moving boat: two arcs trailing the hull. */
+  function drawWake(ctx, v, time) {
+    if (!v.occupied && v.speed === 0) return;
+    ctx.save();
+    ctx.translate(v.x, v.y);
+    ctx.rotate(v.angle);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 4; i += 1) {
+      const t = (time * 0.7 + i / 4) % 1;
+      const spread = 8 + t * 26;
+      ctx.globalAlpha = (1 - t) * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(-24 - t * 22, -spread * 0.4);
+      ctx.quadraticCurveTo(-30 - t * 26, 0, -24 - t * 22, spread * 0.4);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   function drawWaterShimmer(ctx, world, camX, camY, cw, ch, time) {

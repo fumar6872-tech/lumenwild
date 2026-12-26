@@ -45,17 +45,52 @@ function setup() {
 }
 
 function buildMinimap(w) {
+  // terrain pixels, 4 per tile so the low-res map keeps soft curved shores
+  const S = 4;
   const c = document.createElement('canvas');
-  c.width = Math.ceil(w.cols);
-  c.height = Math.ceil(w.rows);
+  c.width = Math.ceil(w.cols * S);
+  c.height = Math.ceil(w.rows * S);
   const ctx = c.getContext('2d');
   const colors = ['#5f9a48', '#356b36', '#2a6fa8', '#d9c084', '#6f675c', '#b8a23f', '#b0956a', '#bfae8e', '#7a5a3a', '#97a64a'];
   for (let y = 0; y < w.rows; y += 1) {
     for (let x = 0; x < w.cols; x += 1) {
       ctx.fillStyle = colors[w.grid[y * w.cols + x]] ?? '#5f9a48';
-      ctx.fillRect(x, y, 1, 1);
+      ctx.fillRect(x * S, y * S, S, S);
     }
   }
+  // depth shading on water so the lake reads as water
+  ctx.globalAlpha = 0.5;
+  ctx.fillStyle = '#1c5c93';
+  for (let y = 1; y < w.rows - 1; y += 1) {
+    for (let x = 1; x < w.cols - 1; x += 1) {
+      if (w.grid[y * w.cols + x] !== 2) continue;
+      if (w.grid[(y - 1) * w.cols + x] !== 2 || w.grid[(y + 1) * w.cols + x] !== 2 || w.grid[y * w.cols + x - 1] !== 2 || w.grid[y * w.cols + x + 1] !== 2) continue;
+      ctx.fillRect(x * S + 1, y * S + 1, S - 2, S - 2);
+    }
+  }
+  ctx.globalAlpha = 1;
+  // a prebuilt backdrop: dark panel, border and a label strip, drawn once instead of per frame
+  const b = document.createElement('canvas');
+  b.width = 196 * 2;
+  b.height = 132 * 2;
+  const bctx = b.getContext('2d');
+  bctx.scale(2, 2);
+  bctx.beginPath();
+  bctx.roundRect(0, 0, 196, 132, 12);
+  bctx.fillStyle = 'rgba(18, 22, 34, 0.84)';
+  bctx.fill();
+  bctx.strokeStyle = 'rgba(255, 236, 190, 0.28)';
+  bctx.lineWidth = 1.5;
+  bctx.stroke();
+  bctx.fillStyle = 'rgba(18, 22, 34, 0.94)';
+  bctx.beginPath();
+  bctx.roundRect(6, 132 - 19, 184, 15, [0, 0, 9, 9]);
+  bctx.fill();
+  bctx.fillStyle = '#ffd166';
+  bctx.font = '700 9.5px system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  bctx.textAlign = 'center';
+  bctx.fillText('MAP OF LUMENWILD', 98, 132 - 8);
+  w.minimapBackdrop = b;
   return c;
 }
 

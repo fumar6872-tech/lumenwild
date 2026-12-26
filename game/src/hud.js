@@ -119,19 +119,21 @@ export function drawHud(ctx, w, h, world, opts) {
   // ---- bottom-left: minimap ----
   const mw = 196, mh = 132;
   const mx = 16, my = h - mh - 16;
-  panel(ctx, mx, my, mw, mh, 0.84);
+  const backdrop = world.minimapBackdrop;
+  const mmap = world.minimap;
+  if (backdrop && mmap) {
+    ctx.drawImage(backdrop, mx, my, mw, mh);
+  } else {
+    panel(ctx, mx, my, mw, mh, 0.84);
+  }
   ctx.save();
   roundRect(ctx, mx + 8, my + 8, mw - 16, mh - 16, 8);
   ctx.clip();
-  // terrain backdrop
-  ctx.fillStyle = '#26301f';
-  ctx.fillRect(mx + 8, my + 8, mw - 16, mh - 16);
   const sx = (mw - 16) / WORLD.width;
   const sy = (mh - 16) / WORLD.height;
-  const map = world.minimap;
-  if (map) {
+  if (mmap) {
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(map, mx + 8, my + 8, mw - 16, mh - 16);
+    ctx.drawImage(mmap, mx + 8, my + 8, mw - 16, mh - 16);
   }
   // landmarks
   for (const l of state.landmarks) {
@@ -200,15 +202,7 @@ export function drawHud(ctx, w, h, world, opts) {
   ctx.stroke();
   ctx.restore();
   ctx.restore();
-  // label on a solid strip so it never fights the map art
-  ctx.fillStyle = 'rgba(18, 22, 34, 0.92)';
-  ctx.beginPath();
-  ctx.roundRect(mx + 6, my + mh - 19, mw - 12, 15, [0, 0, 9, 9]);
-  ctx.fill();
-  ctx.fillStyle = PALETTE.gold;
-  ctx.font = `700 9.5px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.fillText('MAP OF LUMENWILD', mx + mw / 2, my + mh - 8);
+  // (the "MAP OF LUMENWILD" strip is part of the prebuilt backdrop)
 
   // ---- bottom-centre: controls hint ----
   const hint = 'WASD / Arrows move   ·   Shift sprint   ·   E interact   ·   H help   ·   P pause';

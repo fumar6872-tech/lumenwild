@@ -57,6 +57,7 @@ export const LANDMARKS = [
 ];
 
 export const VEHICLES = {
+  // the skiff floats at the pier north of the village square, on the lake edge
   boat: { x: 2160, y: 1120, name: 'Skiff "Marigold"' },
   cart: { x: 2120, y: 1385, name: 'Cart "Old Bellow"' },
 };
