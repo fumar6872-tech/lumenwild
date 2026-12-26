@@ -27,10 +27,24 @@ export function drawPlayer(ctx, p, time) {
   const cloakDark = '#1e6a61';
   const trim = '#ffd166';
 
-  drawShadow(ctx, x, y + 8, p.vehicle ? 20 : 13, p.vehicle ? 9 : 6, p.vehicle ? 0.22 : 0.30);
+  drawShadow(ctx, x, y + 9, p.vehicle ? 22 : 16, p.vehicle ? 9 : 7, p.vehicle ? 0.22 : 0.34);
+
+  // warm lantern halo behind the figure so the keeper reads from a distance
+  const halo = 0.16 + Math.sin(time * 3.2) * 0.04;
+  const hg = ctx.createRadialGradient(x, y - 4, 2, x, y - 4, 46);
+  hg.addColorStop(0, `rgba(255, 206, 110, ${halo})`);
+  hg.addColorStop(1, 'rgba(255, 206, 110, 0)');
+  ctx.fillStyle = hg;
+  ctx.beginPath();
+  ctx.arc(x, y - 4, 46, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.save();
   ctx.translate(x, y - bob);
+  // slightly larger figure with a soft dark outline for readability
+  ctx.scale(1.25, 1.25);
+  ctx.shadowColor = 'rgba(10, 16, 24, 0.75)';
+  ctx.shadowBlur = 5;
 
   // legs
   const legSpread = 4;

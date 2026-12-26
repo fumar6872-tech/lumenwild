@@ -93,10 +93,11 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
 
     // 4. landmarks: glowing beacons, labels, and target ring
     const target = world.currentTarget();
+    const view = { camX, cw, ch };
     for (const l of state.landmarks) {
       if (l.x < camX - 200 || l.x > camX + cw + 200 || l.y < camY - 400 || l.y > camY + ch + 200) continue;
-      drawBeaconBeam(ctx, l, time);
-      if (l.beacon) drawLandmarkLabel(ctx, l, target && target.id === l.id, time);
+      drawBeaconBeam(ctx, l, time, target && target.id === l.id);
+      if (l.beacon) drawLandmarkLabel(ctx, l, target && target.id === l.id, time, view);
     }
 
     // 5. target compass ring on the ground
@@ -114,6 +115,17 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
 
     // 7. lighting / dusk tint + lantern glow (screen-space composite)
     drawLighting(ctx, state, camX, camY, cw, ch, time);
+
+    // 7b. screen-space vignette + warm grade over the whole view
+    const vg = ctx.createRadialGradient(camX + cw / 2, camY + ch / 2, Math.min(cw, ch) * 0.34, camX + cw / 2, camY + ch / 2, Math.max(cw, ch) * 0.74);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(10, 8, 18, 0.26)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(camX, camY, cw, ch);
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.fillStyle = 'rgba(255, 190, 110, 0.06)';
+    ctx.fillRect(camX, camY, cw, ch);
+    ctx.globalCompositeOperation = 'source-over';
 
     // 8. interaction prompt above the nearest interactable
     drawPrompt(ctx, world, time);
@@ -172,6 +184,22 @@ export function createRenderer(canvas, terrainCanvas, world, props) {
   }
 
   function drawLighting(ctx, state, camX, camY, cw, ch, time) {
+    // Drifting cloud shadows: a few soft dark ellipses moving slowly across the land
+    ctx.save();
+    for (let i = 0; i < 4; i += 1) {
+      const speed = 14 + i * 5;
+      const cx = ((time * speed + i * 900) % (WORLD.width + 1200)) - 600;
+      const cy = ((i * 730 + time * 4) % WORLD.height);
+      const g3 = ctx.createRadialGradient(cx, cy, 40, cx, cy, 260 + i * 40);
+      g3.addColorStop(0, 'rgba(12, 20, 34, 0.16)');
+      g3.addColorStop(1, 'rgba(12, 20, 34, 0)');
+      ctx.fillStyle = g3;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 280 + i * 30, 170 + i * 20, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
     // A soft dusk vignette: dark at screen corners, warm around the player and lit beacons.
     ctx.save();
     const px = state.player.x;

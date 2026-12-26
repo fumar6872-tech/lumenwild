@@ -512,16 +512,44 @@ export function drawBuilding(ctx, b, time, litMap) {
   }
 }
 
-/** The glowing beacon pillar at each lit landmark, visible from far away. */
-export function drawBeaconBeam(ctx, landmark, time) {
-  if (!landmark.lit) return;
+/** The glowing beacon pillar at each lit landmark, visible from far away; brighter on the target.
+ *  The active objective also gets a pale gold "calling" pillar and rising motes while unlit. */
+export function drawBeaconBeam(ctx, landmark, time, isTarget = false) {
   const x = landmark.x;
   const y = landmark.y;
+  if (!landmark.lit) {
+    if (!isTarget) return;
+    // unlit but calling: a thin rising gold beam with a slow pulse, so the goal is obvious in-world
+    const pulse = 0.55 + Math.sin(time * 2.4) * 0.45;
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, y - 300, 0, y);
+    grad.addColorStop(0, 'rgba(255, 230, 150, 0)');
+    grad.addColorStop(0.7, `rgba(255, 220, 130, ${0.10 + pulse * 0.08})`);
+    grad.addColorStop(1, `rgba(255, 210, 110, ${0.22 + pulse * 0.12})`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(x - 18, y);
+    ctx.lineTo(x - 5, y - 300);
+    ctx.lineTo(x + 5, y - 300);
+    ctx.lineTo(x + 18, y);
+    ctx.closePath();
+    ctx.fill();
+    for (let i = 0; i < 6; i += 1) {
+      const t = (time * 0.22 + i / 6) % 1;
+      ctx.fillStyle = `rgba(255, 240, 180, ${0.7 * (1 - t) * pulse})`;
+      ctx.beginPath();
+      ctx.arc(x + Math.sin(t * 7 + i * 2.1) * (10 + t * 10), y - t * 180, 2 * (1 - t * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+  const boost = isTarget ? 1.5 : 1;
   ctx.save();
   const grad = ctx.createLinearGradient(0, y - 360, 0, y);
   grad.addColorStop(0, 'rgba(255, 220, 120, 0)');
-  grad.addColorStop(0.5, 'rgba(255, 210, 110, 0.16)');
-  grad.addColorStop(1, 'rgba(255, 190, 80, 0.42)');
+  grad.addColorStop(0.5, `rgba(255, 210, 110, ${0.16 * boost})`);
+  grad.addColorStop(1, `rgba(255, 190, 80, ${Math.min(0.6, 0.42 * boost)})`);
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.moveTo(x - 26 - Math.sin(time * 2) * 6, y);
@@ -541,19 +569,32 @@ export function drawBeaconBeam(ctx, landmark, time) {
   ctx.restore();
 }
 
-/** A floating name plate above a landmark. */
-export function drawLandmarkLabel(ctx, landmark, isTarget, time) {
+/** A floating name plate above a landmark, clamped into the viewport so it never clips. */
+export function drawLandmarkLabel(ctx, landmark, isTarget, time, view) {
   ctx.save();
   ctx.font = `600 13px ${PALETTE ? 'system-ui, sans-serif' : 'sans-serif'}`;
   ctx.textAlign = 'center';
   const text = landmark.name;
   const w = ctx.measureText(text).width + 18;
   const y = landmark.y - 96 - (isTarget ? Math.sin(time * 3) * 3 : 0);
-  ctx.fillStyle = isTarget ? 'rgba(255, 180, 60, 0.92)' : 'rgba(18, 22, 34, 0.72)';
+  let x = landmark.x;
+  let alpha = 1;
+  if (view) {
+    // fade when far off-centre, clamp when near the edge of the screen
+    const margin = w / 2 + 12;
+    const x0 = view.camX + margin;
+    const x1 = view.camX + view.cw - margin;
+    x = Math.max(x0, Math.min(x1, x));
+    const off = Math.abs(landmark.x - (view.camX + view.cw / 2)) / (view.cw / 2);
+    alpha = off > 0.92 ? Math.max(0, (1 - off) / 0.08) : 1;
+    if (alpha <= 0.02) { ctx.restore(); return; }
+  }
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = isTarget ? 'rgba(255, 180, 60, 0.94)' : 'rgba(18, 22, 34, 0.78)';
   ctx.beginPath();
-  ctx.roundRect(landmark.x - w / 2, y - 16, w, 22, 8);
+  ctx.roundRect(x - w / 2, y - 16, w, 22, 8);
   ctx.fill();
   ctx.fillStyle = isTarget ? '#1a1208' : '#f7f3e8';
-  ctx.fillText(text, landmark.x, y);
+  ctx.fillText(text, x, y);
   ctx.restore();
 }

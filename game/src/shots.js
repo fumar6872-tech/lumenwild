@@ -75,6 +75,9 @@ export function stageShot(name, world) {
     state.player.x = 2860;
     state.player.y = 560;
     state.player.facing = 'up';
+    // the journey a real run covers to light five beacons and cross the lake
+    state.stats.distance = 14620;
+    state.stats.steps = 87400;
     state.quest.messages = [];
     return { screen: SCREEN_VICTORY };
   }

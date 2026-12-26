@@ -28,13 +28,13 @@ function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines = 4) {
       y += lineHeight;
       line = words[i];
       lines += 1;
-      if (lines >= maxLines) { return y; }
+      if (lines >= maxLines) { return lines; }
     } else {
       line = test;
     }
   }
-  if (line) { ctx.fillText(line, x, y); y += lineHeight; }
-  return y;
+  if (line) { ctx.fillText(line, x, y); lines += 1; }
+  return lines;
 }
 
 const REGION_NAMES = [
@@ -145,45 +145,70 @@ export function drawHud(ctx, w, h, world, opts) {
   // player marker
   const ppx = mx + 8 + state.player.x * sx;
   const ppy = my + 8 + state.player.y * sy;
-  // route line from the player to the current objective
+  // route line from the player to the current objective: a clear dashed golden trail
   if (target) {
     const tx = mx + 8 + target.x * sx;
     const ty = my + 8 + target.y * sy;
     ctx.save();
-    ctx.strokeStyle = 'rgba(255, 209, 102, 0.9)';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = 'rgba(20, 14, 6, 0.65)';
+    ctx.lineWidth = 3.6;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(ppx, ppy);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.lineDashOffset = -time * 14;
     ctx.beginPath();
     ctx.moveTo(ppx, ppy);
     ctx.lineTo(tx, ty);
     ctx.stroke();
     ctx.setLineDash([]);
+    // pulsing objective ring + dot
+    const pulse = 0.5 + Math.sin(time * 4) * 0.5;
+    ctx.strokeStyle = `rgba(255, 200, 90, ${0.45 + pulse * 0.5})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(tx, ty, 5 + pulse * 4, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.fillStyle = '#ffd166';
     ctx.beginPath();
-    ctx.arc(tx, ty, 4.2, 0, Math.PI * 2);
+    ctx.arc(tx, ty, 3.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#2a1a05';
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.restore();
   }
+  // player arrow pointing where the player faces
+  const dirAngle = state.player.facing === 'left' ? Math.PI : state.player.facing === 'up' ? -Math.PI / 2 : state.player.facing === 'right' ? 0 : Math.PI / 2;
+  ctx.save();
+  ctx.translate(ppx, ppy);
+  ctx.rotate(dirAngle);
   ctx.fillStyle = '#4fd1c5';
-  ctx.beginPath();
-  ctx.arc(ppx, ppy, 3.6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#ffffff';
+  ctx.strokeStyle = '#0d2a2a';
   ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(7, 0);
+  ctx.lineTo(-4.5, -5);
+  ctx.lineTo(-2.5, 0);
+  ctx.lineTo(-4.5, 5);
+  ctx.closePath();
+  ctx.fill();
   ctx.stroke();
-  // view rectangle
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-  ctx.lineWidth = 1;
-  const vw = 640 * sx, vh = 380 * sy;
-  ctx.strokeRect(ppx - vw, ppy - vh, vw * 2, vh * 2);
   ctx.restore();
-  ctx.fillStyle = PALETTE.dim;
-  ctx.font = `600 10px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText('MAP OF LUMENWILD', mx + 12, my + mh - 8);
+  ctx.restore();
+  // label on a solid strip so it never fights the map art
+  ctx.fillStyle = 'rgba(18, 22, 34, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(mx + 6, my + mh - 19, mw - 12, 15, [0, 0, 9, 9]);
+  ctx.fill();
+  ctx.fillStyle = PALETTE.gold;
+  ctx.font = `700 9.5px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.fillText('MAP OF LUMENWILD', mx + mw / 2, my + mh - 8);
 
   // ---- bottom-centre: controls hint ----
   const hint = 'WASD / Arrows move   ·   Shift sprint   ·   E interact   ·   H help   ·   P pause';
@@ -195,23 +220,53 @@ export function drawHud(ctx, w, h, world, opts) {
   ctx.fillText(hint, w / 2, h - 26);
   ctx.textAlign = 'left';
 
-  // ---- dialogue bubble ----
+  // ---- dialogue box: portrait + name plate, sized to its text ----
   if (dialogue && time - dialogue.time < 7) {
     const alpha = Math.min(1, (7 - (time - dialogue.time)) / 0.6);
     ctx.globalAlpha = alpha;
-    const dw = Math.min(560, w - 40);
+    const dw = Math.min(580, w - 40);
     const dx = w / 2 - dw / 2;
-    const dy = my - 104;
-    panel(ctx, dx, dy, dw, 90, 0.92);
+    const textX = dx + 72;
+    const textW = dw - 90;
+    ctx.font = `500 14px ${FONT}`;
+    const lines = wrapText(ctx, `“${dialogue.text}”`, textX, 0, textW, 18, 2);
+    const lineCount = Math.max(1, lines);
+    const dh = 40 + lineCount * 18 + 10;
+    const dy = my - dh - 14;
+    panel(ctx, dx, dy, dw, dh, 0.92);
+    // portrait disc with the speaker's initial and a warm rim
+    const pcx = dx + 36;
+    const pcy = dy + 34;
+    const pg = ctx.createRadialGradient(pcx, pcy, 4, pcx, pcy, 24);
+    pg.addColorStop(0, 'rgba(255, 214, 130, 0.55)');
+    pg.addColorStop(1, 'rgba(255, 214, 130, 0.08)');
+    ctx.fillStyle = pg;
+    ctx.beginPath();
+    ctx.arc(pcx, pcy, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.gold;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = PALETTE.text;
+    ctx.font = `800 18px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(dialogue.speaker.slice(0, 1), pcx, pcy + 6);
+    ctx.textAlign = 'left';
     ctx.fillStyle = PALETTE.gold;
     ctx.font = `700 14px ${FONT}`;
-    ctx.fillText(dialogue.speaker, dx + 18, dy + 26);
+    ctx.fillText(dialogue.speaker, textX, dy + 24);
+    const nameW = ctx.measureText(dialogue.speaker).width;
     ctx.fillStyle = PALETTE.dim;
     ctx.font = `500 11px ${FONT}`;
-    ctx.fillText(dialogue.role, dx + 18 + ctx.measureText(dialogue.speaker).width + 42, dy + 26);
+    ctx.fillText(`· ${dialogue.role}`, textX + nameW + 6, dy + 24);
     ctx.fillStyle = PALETTE.text;
     ctx.font = `500 14px ${FONT}`;
-    wrapText(ctx, `“${dialogue.text}”`, dx + 18, dy + 50, dw - 36, 18, 2);
+    wrapText(ctx, `“${dialogue.text}”`, textX, dy + 46, textW, 18, 2);
+    ctx.fillStyle = PALETTE.gold;
+    ctx.font = `600 10.5px ${FONT}`;
+    ctx.textAlign = 'right';
+    ctx.fillText('E  continue', dx + dw - 14, dy + dh - 7);
+    ctx.textAlign = 'left';
     ctx.globalAlpha = 1;
   }
 
@@ -385,12 +440,19 @@ export function drawPause(ctx, w, h) {
 }
 
 export function drawVictory(ctx, w, h, state, time) {
-  ctx.fillStyle = 'rgba(10, 14, 28, 0.55)';
+  ctx.fillStyle = 'rgba(10, 14, 28, 0.34)';
   ctx.fillRect(0, 0, w, h);
+  // dawn: a warm band of light across the sky behind the panel
+  const dawn = ctx.createLinearGradient(0, 0, 0, h * 0.55);
+  dawn.addColorStop(0, 'rgba(255, 190, 120, 0.20)');
+  dawn.addColorStop(1, 'rgba(255, 190, 120, 0)');
+  ctx.fillStyle = dawn;
+  ctx.fillRect(0, 0, w, h * 0.55);
   const pw = Math.min(560, w - 40);
   const ph = 220;
   const px = w / 2 - pw / 2;
-  const py = h / 2 - ph / 2;
+  // sit the panel low so the burning beacon and dawn sky stay visible above it
+  const py = h - ph - 48;
   panel(ctx, px, py, pw, ph, 0.94);
   ctx.textAlign = 'center';
   ctx.fillStyle = PALETTE.gold;
