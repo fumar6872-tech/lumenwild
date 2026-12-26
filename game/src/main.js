@@ -129,6 +129,8 @@ function drawUi(screen, time, opts) {
     showHelp: opts.showHelp,
     dialogue: state.lastDialogue,
     toasts: state.quest.messages,
+    // the victory panel owns the screen: no dialogue box bleeding around its edges
+    hideDialogue: screen === SCREEN_VICTORY,
   });
   if (screen === SCREEN_PAUSED) {
     drawPause(uiCtx, cw, ch);

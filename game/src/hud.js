@@ -74,7 +74,7 @@ export function regionNameAt(x, y) {
 
 export function drawHud(ctx, w, h, world, opts) {
   const state = world.state;
-  const { time, terrainName, region, showHelp, dialogue, toasts } = opts;
+  const { time, terrainName, region, showHelp, dialogue, toasts, hideDialogue } = opts;
   ctx.save();
   ctx.textBaseline = 'alphabetic';
 
@@ -234,7 +234,7 @@ export function drawHud(ctx, w, h, world, opts) {
   ctx.textAlign = 'left';
 
   // ---- dialogue box: portrait + name plate, sized to its text ----
-  if (dialogue && time - dialogue.time < 7) {
+  if (dialogue && !hideDialogue && time - dialogue.time < 7) {
     const alpha = Math.min(1, (7 - (time - dialogue.time)) / 0.6);
     ctx.globalAlpha = alpha;
     const dw = Math.min(580, w - 40);
