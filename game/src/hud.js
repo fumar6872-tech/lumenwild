@@ -145,6 +145,28 @@ export function drawHud(ctx, w, h, world, opts) {
   // player marker
   const ppx = mx + 8 + state.player.x * sx;
   const ppy = my + 8 + state.player.y * sy;
+  // route line from the player to the current objective
+  if (target) {
+    const tx = mx + 8 + target.x * sx;
+    const ty = my + 8 + target.y * sy;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.9)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(ppx, ppy);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.arc(tx, ty, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#2a1a05';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
   ctx.fillStyle = '#4fd1c5';
   ctx.beginPath();
   ctx.arc(ppx, ppy, 3.6, 0, Math.PI * 2);

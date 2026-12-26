@@ -2,7 +2,7 @@
 // the renderer paints the world and the HUD draws the interface on top.
 //
 // URL parameters: ?seed=N fixes the world's random detail.
-// ?shot=start|play|end stages that scene instead of running the loop, paints it twice and sets
+// ?shot=start|play|boat|end stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
 import { SPAWN, STEP } from './config.js';
 import { createWorld, EVENT_BEACON, EVENT_ENTER_VEHICLE, EVENT_EXIT_VEHICLE, EVENT_NOTE, EVENT_QUEST_DONE, EVENT_QUEST_START, EVENT_TALK } from './world.js';

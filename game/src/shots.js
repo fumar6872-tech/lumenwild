@@ -1,8 +1,9 @@
-// Screenshot scenes behind ?shot=start|play|end. Each one drives the real world with the real
-// rules from a fresh state so the frame is what the game really looks like, and the same seed
-// always gives the same frame.
+// Screenshot scenes behind ?shot=start|play|boat|end. Each one drives the real world with the
+// real rules from a fresh state so the frame is what the game really looks like, and the same
+// seed always gives the same frame.
 //   start: the title screen over the village square.
 //   play:  the player at the Sunmere Bridge with two beacons lit and the quest underway.
+//   boat:  the player steering the skiff across Sunmere Lake toward the bridge.
 //   end:   the victory moment after all five beacons are lit.
 import { BEACON_IDS, SPAWN, STEP } from './config.js';
 import { EVENT_QUEST_DONE } from './world.js';
@@ -39,6 +40,28 @@ export function stageShot(name, world) {
     state.player.y = 1240;
     state.quest.messages = [];
     state.lastDialogue = { speaker: 'Tamsin', role: 'Bridge Guard', text: 'The bridge is the only dry road across Sunmere. A boat helps on the water.', time: state.time - 1 };
+    return { screen: SCREEN_PLAY };
+  }
+  if (name === 'boat') {
+    state.quest.started = true;
+    state.quest.messages = [];
+    lightInOrder(world, [BEACON_IDS[0], BEACON_IDS[1], BEACON_IDS[2]]);
+    // board the skiff and row north-east across Sunmere Lake toward the lighthouse
+    const boat = state.vehicles.find((v) => v.kind === 'boat');
+    boat.x = 2300;
+    boat.y = 960;
+    boat.angle = -0.5;
+    boat.bob = 1.2;
+    boat.occupied = true;
+    state.player.vehicle = boat;
+    state.player.x = boat.x;
+    state.player.y = boat.y;
+    state.player.facing = 'right';
+    state.player.moving = true;
+    state.player.animTime = 0.4;
+    for (let i = 0; i < 70; i += 1) world.step(STEP, { dx: 0.7, dy: -0.4, sprint: false, interact: false });
+    state.quest.messages = [];
+    state.lastDialogue = { speaker: 'Old Bram', role: 'Dockhand', text: 'Take the skiff Marigold if you like. She floats where your boots cannot.', time: state.time - 1 };
     return { screen: SCREEN_PLAY };
   }
   if (name === 'end') {
