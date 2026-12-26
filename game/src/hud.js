@@ -37,6 +37,25 @@ function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines = 4) {
   return lines;
 }
 
+/** How many lines wrapText would draw for this text, without drawing anything. */
+function wrapLineCount(ctx, text, maxWidth, maxLines = 4) {
+  const words = String(text).split(' ');
+  let line = '';
+  let lines = 0;
+  for (let i = 0; i < words.length; i += 1) {
+    const test = line ? `${line} ${words[i]}` : words[i];
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines += 1;
+      line = words[i];
+      if (lines >= maxLines) { return lines; }
+    } else {
+      line = test;
+    }
+  }
+  if (line) { lines += 1; }
+  return lines;
+}
+
 const REGION_NAMES = [
   { name: 'Lumenleaf Village', x: 1870, y: 1395, r: 330 },
   { name: 'Mosswood Shrine', x: 520, y: 430, r: 320 },
@@ -223,8 +242,7 @@ export function drawHud(ctx, w, h, world, opts) {
     const textX = dx + 72;
     const textW = dw - 90;
     ctx.font = `500 14px ${FONT}`;
-    const lines = wrapText(ctx, `“${dialogue.text}”`, textX, 0, textW, 18, 2);
-    const lineCount = Math.max(1, lines);
+    const lineCount = Math.max(1, wrapLineCount(ctx, `“${dialogue.text}”`, textW, 2));
     const dh = 40 + lineCount * 18 + 10;
     const dy = my - dh - 14;
     panel(ctx, dx, dy, dw, dh, 0.92);
